@@ -92,6 +92,7 @@ const DEFAULT_CONFIG = {
     locale: 'zh-CN',
     chunkSeconds: 10,
     geminiModel: 'gemini-2.5-flash',
+    diarization: true,
   },
   pulse: {
     enabled: true,
@@ -447,26 +448,135 @@ function appendProjectMemory(projectName, entryText, root = getDataRoot()) {
   return updated;
 }
 
-/**
- * Compiles all 4 memory layers for outline generation / rescue / Antigravity handoff:
- * 1. Global Profile
- * 2. Project Context
- * 3. Project Evergreen Memory
- * 4. Project Knowledge docs + External Antigravity Memory Directory (.md/.txt)
- */
-function assembleFourLayerMemory(projectName, root = getDataRoot(), maxExternalChars = 6000) {
-  const bundle = readMemoryBundle(projectName, root);
-  const referencedPaths = [
-    bundle.paths.profilePath,
-    bundle.paths.contextPath,
-    bundle.paths.memoryPath,
-  ];
+function isUnmodifiedDefaultTemplate(content, defaultTemplate) {
+  const norm = (s) => String(s || '').replace(/\r\n/g, '\n').trim();
+  const a = norm(content);
+  return !a || a === norm(defaultTemplate);
+}
 
-  // Collect project knowledge excerpts
+function extractQueryTokens(queryText) {
+  const text = String(queryText || '').slice(0, 2000);
+  if (!text.trim()) return [];
+  const tokens = new Set();
+  // English / alphanumeric terms (e.g. Futrix, Pokee, Makuake, ROI, P1)
+  const enMatches = text.match(/[A-Za-z][A-Za-z0-9_-]{1,20}/g) || [];
+  for (const w of enMatches) {
+    const low = w.toLowerCase();
+    if (low.length >= 2) tokens.add(low);
+  }
+  // Chinese 2-4 char chunks from clauses
+  const zhRuns = text.match(/[\u4e00-\u9fff]{2,}/g) || [];
+  for (const run of zhRuns.slice(0, 40)) {
+    if (run.length <= 4) {
+      tokens.add(run);
+    } else {
+      for (let i = 0; i <= run.length - 2 && tokens.size < 60; i += 2) {
+        tokens.add(run.slice(i, i + 2));
+        if (i + 3 <= run.length) tokens.add(run.slice(i, i + 3));
+      }
+    }
+  }
+  return Array.from(tokens).slice(0, 50);
+}
+
+/**
+ * Compiles memory context for pulse / rescue / chat / outline / handoff:
+ * Priority 1: Mounted External Antigravity Memory Directory (smartly ranked by core index + recency + query relevance)
+ * Priority 2: Project knowledge docs (knowledge/)
+ * Priority 3: Custom local profile/context/memory (skipped if untouched default placeholders)
+ */
+function assembleFourLayerMemory(projectName, root = getDataRoot(), maxExternalChars = 6000, queryText = '') {
+  const bundle = readMemoryBundle(projectName, root);
+  const referencedPaths = [];
+
+  // 1. Collect external Antigravity memory folder snippets if mounted (highest priority)
+  const externalSnippets = [];
+  let extChars = 0;
+  const extDir = bundle.externalMemoryDir;
+  if (extDir && fs.existsSync(extDir) && fs.statSync(extDir).isDirectory()) {
+    try {
+      const tokens = extractQueryTokens(queryText);
+      const rawFiles = fs
+        .readdirSync(extDir, { withFileTypes: true })
+        .filter((f) => f.isFile() && /\.(md|txt)$/i.test(f.name) && !f.name.startsWith('.'))
+        .map((f) => {
+          const full = path.join(extDir, f.name);
+          const stat = fs.statSync(full);
+          const lowName = f.name.toLowerCase();
+          let score = 0;
+          let kind = 'normal';
+          if (lowName === 'user_role.md') {
+            score = 1000;
+            kind = 'core';
+          } else if (/^(claude|agents)\.md$/i.test(f.name)) {
+            score = 960;
+            kind = 'core';
+          } else if (lowName === 'memory.md') {
+            score = 920;
+            kind = 'index';
+          } else if (/^(memfacts|recfacts)-(people-org|decisions-timeline|products|open-issues|[a-z0-9_-]+-views|misrecognition)/i.test(f.name)) {
+            score = 260;
+            kind = 'facts';
+          } else if (/^(memfacts|recfacts|docfacts)-/i.test(f.name)) {
+            score = 180;
+            kind = 'facts';
+          } else if (/^project_.*org|^feedback_user_/i.test(f.name)) {
+            score = 160;
+          }
+
+          // Relevance boost by filename match when queryText is present
+          if (tokens.length > 0 && kind !== 'core' && kind !== 'index') {
+            for (const tk of tokens) {
+              if (lowName.includes(tk)) score += 120;
+            }
+          }
+
+          return { name: f.name, path: full, score, kind, mtime: stat.mtimeMs };
+        });
+
+      // For query-aware matching, also inspect the header/preview of top 25 recent non-core files
+      if (tokens.length > 0) {
+        const recentPool = [...rawFiles]
+          .filter((f) => f.kind !== 'core' && f.kind !== 'index')
+          .sort((a, b) => b.score - a.score || b.mtime - a.mtime)
+          .slice(0, 28);
+        for (const f of recentPool) {
+          try {
+            const head = fs.readFileSync(f.path, 'utf-8').slice(0, 700).toLowerCase();
+            let hits = 0;
+            for (const tk of tokens) {
+              if (head.includes(tk)) hits += 1;
+            }
+            if (hits > 0) f.score += Math.min(hits * 45, 360);
+          } catch {}
+        }
+      }
+
+      const ranked = rawFiles
+        .sort((a, b) => b.score - a.score || b.mtime - a.mtime)
+        .slice(0, 10);
+
+      for (const f of ranked) {
+        if (extChars >= maxExternalChars) break;
+        const content = fs.readFileSync(f.path, 'utf-8').trim();
+        if (!content) continue;
+        const remaining = maxExternalChars - extChars;
+        const perFileCap = f.kind === 'index' ? 2400 : f.kind === 'core' ? 1600 : 1000;
+        const slice = content.slice(0, Math.min(perFileCap, remaining));
+        if (slice) {
+          externalSnippets.push(`### [外部记忆] ${f.name}\n${slice}`);
+          referencedPaths.push(f.path);
+          extChars += slice.length;
+        }
+      }
+    } catch {}
+  }
+
+  // 2. Collect project knowledge excerpts
   const knowledgeSnippets = [];
   let kChars = 0;
   for (const kf of bundle.knowledgeFiles.slice(0, 8)) {
-    if (kChars >= 5000) break;
+    if (kChars >= 4500) break;
     try {
       const { body } = parseFrontmatter(fs.readFileSync(kf.path, 'utf-8'));
       const slice = body.trim().slice(0, 1400);
@@ -478,49 +588,26 @@ function assembleFourLayerMemory(projectName, root = getDataRoot(), maxExternalC
     } catch {}
   }
 
-  // Collect external Antigravity memory folder snippets if mounted
-  const externalSnippets = [];
-  let extChars = 0;
-  const extDir = bundle.externalMemoryDir;
-  if (extDir && fs.existsSync(extDir) && fs.statSync(extDir).isDirectory()) {
-    try {
-      const files = fs
-        .readdirSync(extDir, { withFileTypes: true })
-        .filter((f) => f.isFile() && /\.(md|txt)$/i.test(f.name) && !f.name.startsWith('.'))
-        .map((f) => {
-          const full = path.join(extDir, f.name);
-          return { name: f.name, path: full, mtime: fs.statSync(full).mtimeMs };
-        })
-        .sort((a, b) => b.mtime - a.mtime)
-        .slice(0, 6);
-
-      for (const f of files) {
-        if (extChars >= maxExternalChars) break;
-        const content = fs.readFileSync(f.path, 'utf-8').trim();
-        const slice = content.slice(0, 1500);
-        if (slice) {
-          externalSnippets.push(`### [外部 Antigravity 记忆] ${f.name}\n${slice}`);
-          referencedPaths.push(f.path);
-          extChars += slice.length;
-        }
-      }
-    } catch {}
-  }
-
   const sections = [];
-  if (bundle.profile.trim()) {
-    sections.push(`【第一层 · 我的全局身份与写作风格】\n${bundle.profile.trim()}`);
+  if (externalSnippets.length > 0) {
+    sections.push(`【已挂载本机记忆库 (${path.basename(extDir)})】\n${externalSnippets.join('\n\n')}`);
   }
-  if (bundle.projectContext.trim()) {
-    sections.push(`【第二层 · 当前项目背景与关键人 (${projectName})】\n${bundle.projectContext.trim()}`);
+  if (knowledgeSnippets.length > 0) {
+    sections.push(`【本项目知识文档 (${projectName})】\n${knowledgeSnippets.join('\n\n')}`);
   }
-  if (bundle.projectMemory.trim()) {
-    sections.push(`【第三层 · 当前项目常青记忆与历史避坑 (${projectName})】\n${bundle.projectMemory.trim()}`);
+
+  // 3. Only append legacy local profile/context/memory if user actually customized them (skip untouched defaults)
+  if (!isUnmodifiedDefaultTemplate(bundle.profile, DEFAULT_PROFILE_MD)) {
+    sections.push(`【本地全局人设】\n${bundle.profile.trim()}`);
+    referencedPaths.push(bundle.paths.profilePath);
   }
-  if (knowledgeSnippets.length > 0 || externalSnippets.length > 0) {
-    sections.push(
-      `【第四层 · 项目知识文档与挂载的外部记忆】\n${[...knowledgeSnippets, ...externalSnippets].join('\n\n')}`
-    );
+  if (!isUnmodifiedDefaultTemplate(bundle.projectContext, DEFAULT_PROJECT_CONTEXT_MD)) {
+    sections.push(`【本地项目背景 (${projectName})】\n${bundle.projectContext.trim()}`);
+    referencedPaths.push(bundle.paths.contextPath);
+  }
+  if (!isUnmodifiedDefaultTemplate(bundle.projectMemory, DEFAULT_PROJECT_MEMORY_MD)) {
+    sections.push(`【本地项目记忆 (${projectName})】\n${bundle.projectMemory.trim()}`);
+    referencedPaths.push(bundle.paths.memoryPath);
   }
 
   return {
@@ -613,6 +700,12 @@ function saveMeetingRecord(projectName, payload, root = getDataRoot()) {
   const title = sanitizeName(payload.title || `${formatTimestamp()}_线下会议`, '线下会议');
   let filename = payload.filename ? sanitizeName(payload.filename, `${title}.md`) : `${title}.md`;
   if (!filename.endsWith('.md')) filename += '.md';
+  // Only a meeting already saved by this session may replace its own file.
+  if (payload.createNew) {
+    const stem = filename.slice(0, -3);
+    let suffix = 2;
+    while (fs.existsSync(path.join(mDir, filename))) filename = `${stem} (${suffix++}).md`;
+  }
   const fullPath = path.join(mDir, filename);
 
   const pulseNodes = Array.isArray(payload.pulseNodes) ? payload.pulseNodes : [];
@@ -648,6 +741,7 @@ function saveMeetingRecord(projectName, payload, root = getDataRoot()) {
       const badge = node.status === 'stuck' ? '🔴僵持' : node.status === 'diverging' ? '🟡发散' : '🟢推进';
       parts.push(`### 节点 ${idx + 1}：${node.title} (${badge})`);
       if (node.summary) parts.push(`- **焦点摘要**：${node.summary}`);
+      if (node.goalProgress) parts.push(`- **目标进展（AI 分析）**：${node.goalProgress}`);
       if (node.blindspot) parts.push(`- **盲区提醒**：${node.blindspot}`);
       parts.push('');
     });
@@ -667,7 +761,13 @@ function saveMeetingRecord(projectName, payload, root = getDataRoot()) {
     });
   }
 
-  fs.writeFileSync(fullPath, parts.join('\n'), 'utf-8');
+  const temp = `${fullPath}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(temp, parts.join('\n'), { encoding: 'utf-8', mode: 0o600 });
+    fs.renameSync(temp, fullPath);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
   return { filename, path: fullPath };
 }
 
@@ -693,13 +793,222 @@ function listMeetings(projectName, root = getDataRoot()) {
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+function extractSection(body, heading) {
+  const lines = String(body || '').split(/\r?\n/);
+  const target = `## ${heading}`;
+  let collecting = false;
+  const buf = [];
+  for (const line of lines) {
+    if (line.trim() === target) {
+      collecting = true;
+      continue;
+    }
+    // Markdown within a generated summary can contain its own section headings.
+    if (collecting && /^## (本场目标与底线|本场挂载的原始材料|讨论内容节点脉搏|会后纪要与 Action Items|实时转写原文|会中救场与问答记录)$/.test(line.trim())) {
+      break;
+    }
+    if (collecting) {
+      buf.push(line);
+    }
+  }
+  return buf.join('\n').trim();
+}
+
+function extractMeetingParts(body) {
+  const rawBody = String(body || '').trim();
+  const transcript = extractSection(rawBody, '实时转写原文');
+  const goal = extractSection(rawBody, '本场目标与底线');
+  const minutes = extractSection(rawBody, '会后纪要与 Action Items');
+  const qa = extractSection(rawBody, '会中救场与问答记录');
+  return {
+    transcript: transcript && transcript !== '（暂无转写）' ? transcript : (transcript ? '' : rawBody),
+    goal,
+    minutes,
+    qa,
+  };
+}
+
 function readMeetingFile(projectName, filename, root = getDataRoot()) {
   const safe = path.basename(filename);
   const full = path.join(getProjectDir(projectName, root), 'meetings', safe);
   if (!fs.existsSync(full)) return null;
   const raw = fs.readFileSync(full, 'utf-8');
   const { meta, body } = parseFrontmatter(raw);
-  return { filename: safe, path: full, meta, content: body, raw };
+  const parsed = extractMeetingParts(body);
+  return {
+    filename: safe,
+    path: full,
+    meta,
+    content: body,
+    transcript: parsed.transcript,
+    goal: parsed.goal,
+    minutes: parsed.minutes,
+    raw,
+  };
+}
+
+function mergeMeetings(projectName, filenames, options = {}, root = getDataRoot()) {
+  const mDir = path.join(getProjectDir(projectName, root), 'meetings');
+  if (!fs.existsSync(mDir)) throw new Error('会议目录不存在');
+
+  const uniqueFiles = [...new Set((filenames || []).map((f) => path.basename(String(f || ''))).filter(Boolean))];
+  if (uniqueFiles.length < 2) {
+    throw new Error('请至少选择 2 场会议进行合并');
+  }
+
+  // Load and sort chronologically (supports both "YYYY-MM-DD HH-MM" and legacy "YYYY-MM-DD_HHMM")
+  const records = uniqueFiles
+    .map((f) => {
+      const full = path.join(mDir, f);
+      if (!fs.existsSync(full)) return null;
+      const stat = fs.statSync(full);
+      const raw = fs.readFileSync(full, 'utf-8');
+      const { meta, body } = parseFrontmatter(raw);
+      const parts = extractMeetingParts(body);
+      const tsMatch = f.match(/^(\d{4}-\d{2}-\d{2})[_ ](\d{2})-?(\d{2})/);
+      const timeTag = tsMatch ? `${tsMatch[2]}:${tsMatch[3]}` : new Date(stat.mtimeMs).toTimeString().slice(0, 5);
+      const sortKey = tsMatch ? `${tsMatch[1]}_${tsMatch[2]}${tsMatch[3]}` : String(stat.mtimeMs).padStart(16, '0');
+      return { filename: f, full, stat, meta, body, parts, timeTag, sortKey };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+
+  if (records.length < 2) {
+    throw new Error('有效会议文件不足 2 个');
+  }
+
+  const transcriptBlocks = [];
+  const goals = [];
+  const minutesList = [];
+  const qaList = [];
+
+  records.forEach((rec, idx) => {
+    const t = (rec.parts.transcript || '').trim();
+    if (t) {
+      if (idx === 0) {
+        transcriptBlocks.push(t);
+      } else {
+        transcriptBlocks.push(`\n--- [续录片段 ${idx + 1} · ${rec.timeTag}] ---\n${t}`);
+      }
+    }
+    if (rec.parts.goal && !goals.includes(rec.parts.goal)) goals.push(rec.parts.goal);
+    if (rec.parts.minutes) minutesList.push(rec.parts.minutes);
+    if (rec.parts.qa) qaList.push(rec.parts.qa);
+  });
+
+  const mergedTranscript = transcriptBlocks.join('\n').trim();
+  const mergedGoal = goals.join('\n').trim();
+  const mergedMinutes = minutesList.join('\n\n').trim();
+
+  // Determine true meeting start prefix: "YYYY-MM-DD HH-MM" from earliest substantive segment
+  const firstSubstantive = records.find((r) => (r.parts.transcript || '').trim().length >= 40) || records[0];
+  const fnDateMatch = firstSubstantive.filename.match(/^(\d{4}-\d{2}-\d{2})(?:[_ ](\d{2})-?(\d{2}))?/);
+  const meetingDate = firstSubstantive.meta?.date || (fnDateMatch ? fnDateMatch[1] : formatDate());
+  const firstLineTs = (firstSubstantive.parts.transcript || '').match(/\[(\d{2}):(\d{2})(?::\d{2})?\]/);
+  let startHHMM = '';
+  if (firstLineTs) {
+    startHHMM = `${firstLineTs[1]}-${firstLineTs[2]}`;
+  } else if (fnDateMatch && fnDateMatch[2] && fnDateMatch[3]) {
+    startHHMM = `${fnDateMatch[2]}-${fnDateMatch[3]}`;
+  } else {
+    const d = new Date(firstSubstantive.stat.mtimeMs);
+    startHHMM = `${String(d.getHours()).padStart(2, '0')}-${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+  const datePrefix = `${meetingDate} ${startHHMM}`;
+  const defaultTitle = `${datePrefix} 线下讨论会`;
+  let requestedTitle = String(options.mergedTitle || '').trim();
+  if (requestedTitle && !/^\d{4}-\d{2}-\d{2}/.test(requestedTitle)) {
+    requestedTitle = `${datePrefix} ${requestedTitle}`;
+  }
+  const title = sanitizeName(requestedTitle || defaultTitle, defaultTitle);
+  let targetFilename = `${title}.md`;
+  let targetPath = path.join(mDir, targetFilename);
+  // Avoid clobbering an unrelated existing file unless it's one of the source files
+  if (fs.existsSync(targetPath) && !uniqueFiles.includes(targetFilename)) {
+    targetFilename = `${title}_${formatTimestamp().slice(-4)}.md`;
+    targetPath = path.join(mDir, targetFilename);
+  }
+
+  const fm = buildFrontmatter({
+    date: records[0].meta?.date || formatDate(),
+    project: projectName,
+    type: 'meeting',
+    title,
+    merged_from: records.map((r) => r.filename),
+    distilled: false,
+  });
+
+  const outParts = [
+    fm,
+    `# ${title}`,
+    `- **所属项目**：${projectName}`,
+    `- **合并来源**：${records.map((r) => r.filename).join(' + ')}`,
+    `- **更新时间**：${new Date().toLocaleString('zh-CN')}`,
+    '',
+  ];
+  if (mergedGoal) outParts.push('## 本场目标与底线', mergedGoal, '');
+  if (mergedMinutes) outParts.push('## 会后纪要与 Action Items', mergedMinutes, '');
+  outParts.push('## 实时转写原文', mergedTranscript || '（暂无转写）', '');
+  if (qaList.length > 0) outParts.push('## 会中救场与问答记录', qaList.join('\n\n'), '');
+
+  // Archive source fragments first if requested (so targetFilename can reuse an original name safely)
+  const archived = [];
+  if (options.archiveSources !== false) {
+    const archiveDir = path.join(mDir, '_merged_sources');
+    ensureDir(archiveDir);
+    for (const rec of records) {
+      if (fs.existsSync(rec.full)) {
+        const dest = path.join(archiveDir, rec.filename);
+        fs.renameSync(rec.full, dest);
+        archived.push(dest);
+      }
+    }
+  }
+
+  fs.writeFileSync(targetPath, outParts.join('\n'), 'utf-8');
+
+  return {
+    ok: true,
+    filename: targetFilename,
+    path: targetPath,
+    title,
+    datePrefix,
+    transcript: mergedTranscript,
+    goal: mergedGoal,
+    minutes: mergedMinutes,
+    sourceCount: records.length,
+    sourceFiles: records.map((r) => r.filename),
+    archived,
+    charCount: mergedTranscript.length,
+  };
+}
+
+function renameMeetingFile(projectName, oldFilename, newTitle, root = getDataRoot()) {
+  const mDir = path.join(getProjectDir(projectName, root), 'meetings');
+  const safeOld = path.basename(String(oldFilename || ''));
+  const oldPath = path.join(mDir, safeOld);
+  if (!fs.existsSync(oldPath)) throw new Error('待重命名的会议文件不存在');
+
+  const cleanTitle = sanitizeName(newTitle, safeOld.replace(/\.md$/i, ''));
+  let newFilename = `${cleanTitle}.md`;
+  let newPath = path.join(mDir, newFilename);
+  if (newPath !== oldPath && fs.existsSync(newPath)) {
+    newFilename = `${cleanTitle}_${formatTimestamp().slice(-4)}.md`;
+    newPath = path.join(mDir, newFilename);
+  }
+
+  let raw = fs.readFileSync(oldPath, 'utf-8');
+  // Update YAML frontmatter title and H1 heading
+  raw = raw.replace(/^title:\s*.*$/m, `title: ${JSON.stringify(cleanTitle)}`);
+  raw = raw.replace(/^#\s+.*$/m, `# ${cleanTitle}`);
+
+  if (newPath !== oldPath) {
+    fs.writeFileSync(newPath, raw, 'utf-8');
+    fs.unlinkSync(oldPath);
+  } else {
+    fs.writeFileSync(oldPath, raw, 'utf-8');
+  }
+  return { filename: newFilename, path: newPath, title: cleanTitle };
 }
 
 function saveDraftFile(projectName, baseName, ext, contentOrBuffer, meta = {}, root = getDataRoot()) {
@@ -745,6 +1054,7 @@ function createAntigravityHandoffTask(projectName, payload, root = getDataRoot()
   const formatMap = {
     html: '精致单文件交互/展示网页（.html）',
     iflydocs: '讯飞文档标准排版成稿（.md / 富文本可直接粘贴）',
+    md: '标准 Markdown 文档（.md，结构清晰可直接归档与复用）',
     pptx: '汇报级专业演示文稿（.pptx + 逐页演讲备注）',
   };
 
@@ -802,6 +1112,88 @@ function createAntigravityHandoffTask(projectName, payload, root = getDataRoot()
   return { filename, path: fullPath, promptForAntigravity, draftsDir: path.join(pDir, 'drafts') };
 }
 
+function countMdFiles(dirPath) {
+  try {
+    return fs
+      .readdirSync(dirPath, { withFileTypes: true })
+      .filter((f) => f.isFile() && /\.(md|txt)$/i.test(f.name) && !f.name.startsWith('.')).length;
+  } catch {
+    return 0;
+  }
+}
+
+function discoverExternalMemoryDirs() {
+  const home = os.homedir();
+  const seen = new Set();
+  const found = [];
+
+  const addCandidate = (dirPath, label, group, priority = 50) => {
+    const abs = path.resolve(dirPath);
+    if (seen.has(abs)) return;
+    try {
+      if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) return;
+      const mdCount = countMdFiles(abs);
+      const hasIndex =
+        fs.existsSync(path.join(abs, 'MEMORY.md')) ||
+        fs.existsSync(path.join(abs, 'CLAUDE.md')) ||
+        fs.existsSync(path.join(abs, 'AGENTS.md'));
+      if (mdCount === 0 && !hasIndex) return;
+      seen.add(abs);
+      found.push({ path: abs, label, group, mdCount, hasIndex, priority });
+    } catch {
+      // Ignore unreadable directories
+    }
+  };
+
+  // 1. Antigravity & Claude canonical memory vaults
+  addCandidate(
+    path.join(home, '.gemini', 'config', 'plugins', 'claude-memory', 'skills', `${path.basename(home)}-memory`, 'references'),
+    'Antigravity 长期记忆库',
+    'Antigravity 记忆库',
+    100
+  );
+  addCandidate(
+    path.join(home, '.claude', 'projects', home.split(path.sep).join('-'), 'memory'),
+    '每日自动日更记忆源目录 (Claude / Antigravity 共用)',
+    'Antigravity 记忆库',
+    95
+  );
+  addCandidate(
+    path.join(home, 'Documents', '讯飞', 'claude', 'Antigravity库'),
+    'Antigravity 历史对话库',
+    'Antigravity 记忆库',
+    90
+  );
+
+  // 2. Scan any other ~/.claude/projects/*/memory
+  const claudeProjectsDir = path.join(home, '.claude', 'projects');
+  if (fs.existsSync(claudeProjectsDir)) {
+    try {
+      for (const entry of fs.readdirSync(claudeProjectsDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const memDir = path.join(claudeProjectsDir, entry.name, 'memory');
+        addCandidate(memDir, `项目记忆库 (${entry.name})`, '其他项目记忆', 70);
+      }
+    } catch {}
+  }
+
+  // 3. Scan ~/Documents/讯飞/claude/* business workspaces containing CLAUDE.md
+  const workRoot = path.join(home, 'Documents', '讯飞', 'claude');
+  if (fs.existsSync(workRoot)) {
+    try {
+      for (const entry of fs.readdirSync(workRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+        const sub = path.join(workRoot, entry.name);
+        if (fs.existsSync(path.join(sub, 'CLAUDE.md')) || fs.existsSync(path.join(sub, 'MEMORY.md'))) {
+          addCandidate(sub, `业务工作区：${entry.name}`, '业务工作区', 80);
+        }
+      }
+    } catch {}
+  }
+
+  return found.sort((a, b) => b.priority - a.priority || b.mdCount - a.mdCount);
+}
+
 module.exports = {
   DEFAULT_CONFIG,
   DEFAULT_DATA_ROOT,
@@ -825,12 +1217,15 @@ module.exports = {
   saveMemoryBundle,
   appendProjectMemory,
   assembleFourLayerMemory,
+  discoverExternalMemoryDirs,
   saveKnowledgeDoc,
   saveInboxItem,
   listInboxItems,
   saveMeetingRecord,
   listMeetings,
   readMeetingFile,
+  mergeMeetings,
+  renameMeetingFile,
   saveDraftFile,
   createAntigravityHandoffTask,
 };

@@ -5,7 +5,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn, execFileSync } = require('child_process');
+const { spawn, execFile, execFileSync } = require('child_process');
 
 function findExecutable(names, extraPaths = []) {
   const pathDirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
@@ -40,6 +40,99 @@ function detectAgyCli() {
   return findExecutable(['agy']);
 }
 
+let cachedAgyModels = null;
+let cachedAgyModelsAt = 0;
+
+function fetchAgyModels(force = false) {
+  return new Promise((resolve) => {
+    if (!force && cachedAgyModels && Date.now() - cachedAgyModelsAt < 60000) {
+      return resolve({ ok: true, models: cachedAgyModels, source: 'cache' });
+    }
+    const agyBin = detectAgyCli();
+    if (!agyBin) {
+      return resolve({ ok: false, models: [], error: '未检测到本机 agy CLI' });
+    }
+    execFile(agyBin, ['models'], { env: process.env, timeout: 12000, maxBuffer: 2 * 1024 * 1024 }, (err, stdout) => {
+      if (err) {
+        return resolve({ ok: false, models: cachedAgyModels || [], error: err.message });
+      }
+      const models = [];
+      const lines = String(stdout || '').split(/\r?\n/);
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || /^Fetching\b/i.test(trimmed)) continue;
+        const parts = trimmed.split(/\t+/);
+        if (parts.length >= 2) {
+          const id = parts[0].trim();
+          const label = parts.slice(1).join(' ').trim();
+          if (id && !/\s/.test(id)) models.push({ id, label });
+        } else {
+          const m = trimmed.match(/^([a-zA-Z0-9._:-]+)\s{2,}(.+)$/);
+          if (m) models.push({ id: m[1].trim(), label: m[2].trim() });
+        }
+      }
+      if (models.length > 0) {
+        cachedAgyModels = models;
+        cachedAgyModelsAt = Date.now();
+      }
+      resolve({ ok: true, models, source: 'agy' });
+    });
+  });
+}
+
+async function fetchOllamaModels(baseUrl) {
+  const cleanBase = String(baseUrl || 'http://localhost:11434/v1')
+    .replace(/\/v1\/?$/, '')
+    .replace(/\/+$/, '');
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 2500);
+  try {
+    const resp = await fetch(`${cleanBase}/api/tags`, { signal: ctrl.signal });
+    if (!resp.ok) return { ok: false, models: [] };
+    const data = await resp.json();
+    const list = Array.isArray(data?.models) ? data.models : [];
+    return {
+      ok: true,
+      models: list.map((m) => ({
+        id: m.name || m.model,
+        label: m.details?.parameter_size ? `${m.name} (${m.details.parameter_size})` : m.name,
+      })),
+    };
+  } catch {
+    return { ok: false, models: [] };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function listAvailableModels(config = {}, force = false) {
+  const [agyRes, ollamaRes] = await Promise.all([
+    fetchAgyModels(force),
+    fetchOllamaModels(config?.providers?.local?.baseUrl),
+  ]);
+
+  return {
+    agy_ultra: agyRes.models || [],
+    agyError: agyRes.ok ? '' : agyRes.error || '',
+    local: ollamaRes.models || [],
+    localOnline: Boolean(ollamaRes.ok),
+    gemini: [
+      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash（快）' },
+      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro（深）' },
+      { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' },
+    ],
+    claude: [
+      { id: 'claude-sonnet-4-5-20250929', label: 'Claude Sonnet 4.5' },
+      { id: 'claude-opus-4-1-20250805', label: 'Claude Opus 4.1' },
+      { id: 'claude-3-5-haiku-20241022', label: 'Claude 3.5 Haiku' },
+    ],
+    deepseek: [
+      { id: 'deepseek-chat', label: 'DeepSeek Chat (V3)' },
+      { id: 'deepseek-reasoner', label: 'DeepSeek Reasoner (R1)' },
+    ],
+  };
+}
+
 function detectPythonWithMlxWhisper() {
   const home = os.homedir();
   const candidates = [
@@ -53,7 +146,7 @@ function detectPythonWithMlxWhisper() {
   for (const py of [...new Set(candidates)]) {
     try {
       if (!fs.existsSync(py)) continue;
-      execFileSync(py, ['-c', 'import mlx_whisper'], { timeout: 4000, stdio: 'pipe' });
+      execFileSync(py, ['-c', 'import mlx_whisper'], { timeout: 8000, stdio: 'pipe' });
       return py;
     } catch {
       // Try next python
@@ -77,7 +170,14 @@ function resolveChannelConfig(config, channelName = 'deep') {
     apiKey: baseProviderCfg.apiKey || '',
     baseUrl: baseProviderCfg.baseUrl || '',
     model: (ch && ch.model) || baseProviderCfg.model || '',
-    effort: (ch && ch.effort) || baseProviderCfg.effort || (channelName === 'fast' ? 'low' : 'medium'),
+    effort:
+      ch && ch.effort !== undefined
+        ? ch.effort
+        : baseProviderCfg.effort !== undefined
+          ? baseProviderCfg.effort
+          : channelName === 'fast'
+            ? 'low'
+            : 'medium',
   };
 }
 
@@ -132,7 +232,7 @@ function streamAgyUltra(cfg, systemPrompt, messages, { onToken, signal, cwd }) {
     }
     const fullPrompt = parts.join('\n\n---\n\n');
 
-    const args = ['-p', fullPrompt, '--output-format', 'stream-json'];
+    const args = ['-p', fullPrompt, '--output-format', 'stream-json', '--disable-slash-commands'];
     if (cfg.model && cfg.model.trim()) {
       args.push('--model', cfg.model.trim());
     }
@@ -169,10 +269,16 @@ function streamAgyUltra(cfg, systemPrompt, messages, { onToken, signal, cwd }) {
     let errorFromJson = '';
 
     function extractDelta(obj) {
+      if (obj.event === 'step_update' && obj.step_update && typeof obj.step_update === 'object') {
+        if (obj.step_update.step_type === 'agent_response' && typeof obj.step_update.text_delta === 'string') {
+          return obj.step_update.text_delta;
+        }
+        return '';
+      }
       for (const k of ['text_delta', 'delta', 'chunk']) {
         if (typeof obj[k] === 'string' && obj[k]) return obj[k];
       }
-      for (const nested of ['data', 'step', 'agent_response', 'message']) {
+      for (const nested of ['step_update', 'data', 'step', 'agent_response', 'message']) {
         if (obj[nested] && typeof obj[nested] === 'object') {
           const r = extractDelta(obj[nested]);
           if (r) return r;
@@ -182,10 +288,15 @@ function streamAgyUltra(cfg, systemPrompt, messages, { onToken, signal, cwd }) {
     }
 
     function extractFinal(obj) {
+      if (obj.event === 'result' && obj.result && typeof obj.result === 'object') {
+        if (typeof obj.result.response === 'string' && obj.result.response.trim()) {
+          return obj.result.response;
+        }
+      }
       for (const k of ['response', 'result', 'text', 'content', 'output']) {
         if (typeof obj[k] === 'string' && obj[k].trim()) return obj[k];
       }
-      for (const nested of ['data', 'step', 'agent_response', 'message']) {
+      for (const nested of ['result', 'step_update', 'data', 'step', 'agent_response', 'message']) {
         if (obj[nested] && typeof obj[nested] === 'object') {
           const r = extractFinal(obj[nested]);
           if (r) return r;
@@ -206,8 +317,12 @@ function streamAgyUltra(cfg, systemPrompt, messages, { onToken, signal, cwd }) {
         return;
       }
       if (obj && typeof obj === 'object') {
-        if (obj.status === 'error' || obj.error) {
-          const ev = obj.error;
+        if (
+          obj.status === 'error' ||
+          obj.error ||
+          (obj.result && (String(obj.result.status || '').toLowerCase() === 'error' || obj.result.error))
+        ) {
+          const ev = obj.error || obj.result?.error || obj.result?.message;
           errorFromJson = typeof ev === 'object' ? ev.message || JSON.stringify(ev) : String(ev || 'agy 执行失败');
           return;
         }
@@ -490,8 +605,15 @@ function ensureWarmWhisperWorker(pythonBin, workerScript) {
         if (msg.id && whisperPending.has(msg.id)) {
           const handler = whisperPending.get(msg.id);
           whisperPending.delete(msg.id);
-          if (msg.ok) handler.resolve(msg.text || '');
-          else handler.reject(new Error(msg.error || 'mlx-whisper 转写失败'));
+          if (msg.ok) {
+            handler.resolve({
+              text: msg.text || '',
+              embedding: Array.isArray(msg.embedding) ? msg.embedding : null,
+              audioSec: Number(msg.audio_sec || 0),
+            });
+          } else {
+            handler.reject(new Error(msg.error || 'mlx-whisper 转写失败'));
+          }
         }
       }
     });
@@ -512,7 +634,7 @@ function ensureWarmWhisperWorker(pythonBin, workerScript) {
   });
 }
 
-async function runWarmMlxWhisper(pythonBin, workerScript, audioPath, prompt) {
+async function runWarmMlxWhisper(pythonBin, workerScript, audioPath, prompt, extractVoiceprint = true) {
   const proc = await ensureWarmWhisperWorker(pythonBin, workerScript);
   const id = String(++whisperReqCounter);
   return new Promise((resolve, reject) => {
@@ -523,25 +645,32 @@ async function runWarmMlxWhisper(pythonBin, workerScript, audioPath, prompt) {
       }
     }, 120000);
     whisperPending.set(id, {
-      resolve: (txt) => {
+      resolve: (res) => {
         clearTimeout(timer);
-        resolve(txt);
+        resolve(res);
       },
       reject: (err) => {
         clearTimeout(timer);
         reject(err);
       },
     });
-    proc.stdin.write(JSON.stringify({ id, audio_path: audioPath, prompt: prompt || '' }) + '\n');
+    proc.stdin.write(
+      JSON.stringify({
+        id,
+        audio_path: audioPath,
+        prompt: prompt || '',
+        extract_voiceprint: Boolean(extractVoiceprint),
+      }) + '\n'
+    );
   });
 }
 
 /**
  * Zero-retention audio chunk transcription (deletes temp audio immediately after transcribing).
  */
-async function transcribeAudioChunk(config, { audioBase64, mimeType, contextHint, engine, nativeAsrDir }) {
+async function transcribeAudioChunk(config, { audioBase64, mimeType, contextHint, engine, nativeAsrDir, diarization }) {
   const activeEngine = engine || config.asr?.engine || 'gemini_audio';
-  if (!audioBase64) return '';
+  if (!audioBase64) return { text: '', embedding: null, audioSec: 0 };
 
   if (activeEngine === 'local_whisper') {
     const pyBin = detectPythonWithMlxWhisper();
@@ -558,14 +687,16 @@ async function transcribeAudioChunk(config, { audioBase64, mimeType, contextHint
     try {
       fs.writeFileSync(audioPath, Buffer.from(audioBase64, 'base64'));
       if (pyBin && workerScript && fs.existsSync(workerScript)) {
-        return await runWarmMlxWhisper(pyBin, workerScript, audioPath, contextHint || '');
+        const wantVp = diarization !== undefined ? Boolean(diarization) : config.asr?.diarization !== false;
+        return await runWarmMlxWhisper(pyBin, workerScript, audioPath, contextHint || '', wantVp);
       }
       const args = cliCmd.endsWith('mlx_whisper')
         ? [audioPath, '--language', 'zh', '--output-format', 'txt', '--output-dir', tmpDir]
         : [audioPath, '--language', 'Chinese', '--output-format', 'txt', '--output-dir', tmpDir];
       execFileSync(cliCmd, args, { timeout: 90000, stdio: 'pipe' });
       const txtPath = path.join(tmpDir, 'slice.txt');
-      return fs.existsSync(txtPath) ? fs.readFileSync(txtPath, 'utf-8').trim() : '';
+      const txt = fs.existsSync(txtPath) ? fs.readFileSync(txtPath, 'utf-8').trim() : '';
+      return { text: txt, embedding: null, audioSec: 0 };
     } finally {
       // Strictly discard audio immediately — never retain raw audio files
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -611,7 +742,11 @@ async function transcribeAudioChunk(config, { audioBase64, mimeType, contextHint
   }
   const data = await resp.json();
   const parts = data?.candidates?.[0]?.content?.parts || [];
-  return parts.map((p) => p.text || '').join('').trim();
+  return {
+    text: parts.map((p) => p.text || '').join('').trim(),
+    embedding: null,
+    audioSec: 0,
+  };
 }
 
 function parseStrictJson(rawText) {
@@ -630,6 +765,7 @@ module.exports = {
   detectAgyCli,
   detectLocalWhisper,
   stopWhisperWorker,
+  listAvailableModels,
   resolveChannelConfig,
   streamCompletion,
   completeText,

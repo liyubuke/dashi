@@ -3,8 +3,9 @@
 // Supports .pdf, .docx (Word / 讯飞文档导出), .pptx (PowerPoint), .md, .txt, .srt, .csv
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 
 let JSZip = null;
 let pdfParse = null;
@@ -150,12 +151,50 @@ function parseSrtOrTranscript(rawText) {
   return out.join('\n');
 }
 
-async function parseDocumentFile(filePath) {
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'heic', 'gif', 'bmp', 'tiff', 'tif']);
+
+function findOcrBinary(nativeAsrDir) {
+  const candidates = [
+    nativeAsrDir ? path.join(nativeAsrDir, 'mac_ocr') : '',
+    path.join(__dirname, '..', 'native-asr', 'mac_ocr'),
+  ].filter(Boolean);
+  return candidates.find((p) => fs.existsSync(p)) || null;
+}
+
+async function ocrImageFile(imagePath, nativeAsrDir) {
+  if (process.platform !== 'darwin') {
+    throw new Error('当前仅支持在 macOS 上离线 OCR 识别图片');
+  }
+  const ocrBin = findOcrBinary(nativeAsrDir);
+  if (!ocrBin) {
+    throw new Error('未找到内置 macOS OCR 组件（native-asr/mac_ocr）');
+  }
+  const { stdout } = await runCommandAsync(ocrBin, [imagePath], { ...process.env }, 60000);
+  const text = String(stdout || '').trim();
+  if (!text) {
+    throw new Error('图片中未识别出可读文字');
+  }
+  return text;
+}
+
+async function parseDocumentFile(filePath, options = {}) {
   const ext = path.extname(filePath).toLowerCase().replace('.', '');
   const baseName = path.basename(filePath, path.extname(filePath));
-  const buffer = fs.readFileSync(filePath);
 
   let text = '';
+  if (IMAGE_EXTS.has(ext)) {
+    text = await ocrImageFile(filePath, options.nativeAsrDir);
+    return {
+      name: path.basename(filePath),
+      title: baseName,
+      ext: 'image',
+      text: text.trim(),
+      charCount: text.trim().length,
+    };
+  }
+
+  const buffer = fs.readFileSync(filePath);
+
   if (ext === 'docx') {
     text = await parseDocx(buffer);
   } else if (ext === 'pptx') {
@@ -183,9 +222,190 @@ async function parseDocumentFile(filePath) {
   };
 }
 
+const CLOUD_DOC_URL_RE = /https?:\/\/[^\s"'<>]*?(?:xfchat\.iflytek\.com|feishu\.cn|larksuite\.com)\/(?:docx|wiki|docs|sheets|base)\/[^\s"'<>]+/i;
+const GENERIC_URL_RE = /https?:\/\/[^\s"'<>]+/i;
+
+function extractCloudDocUrl(rawInput) {
+  const m = String(rawInput || '').match(CLOUD_DOC_URL_RE);
+  return m ? m[0].replace(/[),.;，。；）]+$/, '') : null;
+}
+
+function extractAnyUrl(rawInput) {
+  const m = String(rawInput || '').match(GENERIC_URL_RE);
+  return m ? m[0].replace(/[),.;，。；）]+$/, '') : null;
+}
+
+function findIxfCliScript() {
+  const home = os.homedir();
+  const candidates = [
+    path.join(home, '.gemini', 'config', 'skills', 'ixf', 'scripts', 'ixf.cjs'),
+    path.join(home, '.gemini', 'config', 'plugins', 'claude-memory', 'skills', 'ixf', 'scripts', 'ixf.cjs'),
+  ];
+  return candidates.find((p) => fs.existsSync(p)) || null;
+}
+
+function findReadPyScript() {
+  const home = os.homedir();
+  const candidates = [
+    path.join(home, '.gemini', 'config', 'plugins', 'claude-memory', 'skills', '读文档', 'scripts', 'read.py'),
+    path.join(home, '.claude', 'skills', '读文档', 'scripts', 'read.py'),
+  ];
+  return candidates.find((p) => fs.existsSync(p)) || null;
+}
+
+function resolveNodeBinary() {
+  const home = os.homedir();
+  const candidates = [
+    '/opt/homebrew/bin/node',
+    '/usr/local/bin/node',
+    path.join(home, '.workbuddy', 'binaries', 'node', 'versions', '20.18.0', 'bin', 'node'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return { bin: p, env: { ...process.env } };
+  }
+  // Electron binary itself supports ELECTRON_RUN_AS_NODE=1
+  return { bin: process.execPath, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } };
+}
+
+function runCommandAsync(bin, args, env, timeout = 45000) {
+  return new Promise((resolve, reject) => {
+    execFile(bin, args, { env, timeout, maxBuffer: 20 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) {
+        const detail = (stderr || stdout || err.message || '').trim();
+        return reject(new Error(detail.slice(0, 400)));
+      }
+      resolve({ stdout: String(stdout || ''), stderr: String(stderr || '') });
+    });
+  });
+}
+
+async function fetchWebPage(url) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20000);
+  try {
+    const resp = await fetch(url, {
+      signal: ctrl.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'text/html,text/plain,application/xhtml+xml;q=0.9,*/*;q=0.8',
+      },
+    });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    const contentType = String(resp.headers.get('content-type') || '');
+    const raw = await resp.text();
+    if (!/html/i.test(contentType)) {
+      const text = raw.trim();
+      if (!text) throw new Error('网页返回内容为空');
+      return { url, title: new URL(url).hostname, text, charCount: text.length, warnings: [], source: 'web-fetch' };
+    }
+    const titleMatch = raw.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const title = decodeXmlEntities((titleMatch ? titleMatch[1] : new URL(url).hostname).replace(/\s+/g, ' ').trim()) || '网页材料';
+    const cleaned = raw
+      .replace(/<script[\s\S]*?<\/script>/gi, '\n')
+      .replace(/<style[\s\S]*?<\/style>/gi, '\n')
+      .replace(/<noscript[\s\S]*?<\/noscript>/gi, '\n')
+      .replace(/<(?:header|footer|nav|aside)[\s\S]*?<\/(?:header|footer|nav|aside)>/gi, '\n')
+      .replace(/<\/(?:p|div|li|tr|h[1-6]|section|article|br)[^>]*>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ');
+    const text = decodeXmlEntities(cleaned)
+      .split(/\r?\n/)
+      .map((l) => l.replace(/\s+/g, ' ').trim())
+      .filter((l) => l.length > 0)
+      .join('\n');
+    if (!text) throw new Error('未能从该网页提取到正文（可能依赖登录后渲染）');
+    return { url, title, text, charCount: text.length, warnings: [], source: 'web-fetch' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchCloudDocument(rawUrl) {
+  const cloudUrl = extractCloudDocUrl(rawUrl);
+  const anyUrl = cloudUrl || extractAnyUrl(rawUrl);
+  if (!anyUrl) {
+    throw new Error('未识别到有效的文档或网页链接');
+  }
+
+  // Non-cloud generic web URL
+  if (!cloudUrl) {
+    return fetchWebPage(anyUrl);
+  }
+
+  const url = cloudUrl;
+  const isXfchat = /xfchat\.iflytek\.com/i.test(url);
+  const isDocOrWiki = /\/(?:docx|wiki|docs)\//i.test(url);
+  const ixfScript = findIxfCliScript();
+  let primaryErr = null;
+
+  // 1. Prefer official ixf CLI for i讯飞 docx/wiki/docs (fast, direct API, no browser automation needed)
+  if (isXfchat && isDocOrWiki && ixfScript) {
+    try {
+      const { bin, env } = resolveNodeBinary();
+      const { stdout } = await runCommandAsync(bin, [ixfScript, 'docs', 'read', url, '--output', 'normalized'], env, 45000);
+      const parsed = JSON.parse(stdout);
+      if (!parsed.success) {
+        throw new Error(parsed.error?.message || parsed.message || 'i讯飞接口返回失败');
+      }
+      const res = parsed.result || {};
+      const title =
+        (res.title || res.resources?.[0]?.title || '').trim() ||
+        'i讯飞文档';
+      const markdown = String(res.markdown || '').trim();
+      if (!markdown) {
+        throw new Error('文档正文为空（可能仅含图片/表格或当前账号无查看权限）');
+      }
+      return {
+        url,
+        title,
+        text: markdown,
+        charCount: markdown.length,
+        warnings: Array.isArray(res.warnings) ? res.warnings : [],
+        source: 'ixf-cli',
+      };
+    } catch (err) {
+      primaryErr = err;
+    }
+  }
+
+  // 2. Fallback to local read.py (handles sheets / feishu / edge-logged-in docs)
+  const readPy = findReadPyScript();
+  if (readPy) {
+    try {
+      const { stdout } = await runCommandAsync('/usr/bin/python3', [readPy, url], { ...process.env }, 60000);
+      const text = stdout.trim();
+      if (text) {
+        const titleMatch = text.match(/^#\s+(.+)$/m);
+        const title = titleMatch ? titleMatch[1].trim() : '云文档材料';
+        return {
+          url,
+          title,
+          text,
+          charCount: text.length,
+          warnings: [],
+          source: 'read.py',
+        };
+      }
+    } catch (err) {
+      if (!primaryErr) primaryErr = err;
+    }
+  }
+
+  throw new Error(
+    primaryErr
+      ? `抓取 i讯飞文档失败：${primaryErr.message}`
+      : '未找到本机 i讯飞读取组件（ixf.cjs），请检查 ~/.gemini/config/skills/ixf/ 配置'
+  );
+}
+
 module.exports = {
   parseDocumentFile,
+  ocrImageFile,
   parseDocx,
   parsePptx,
   parseSrtOrTranscript,
+  extractCloudDocUrl,
+  extractAnyUrl,
+  fetchCloudDocument,
 };
