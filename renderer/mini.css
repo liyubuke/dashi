@@ -1,0 +1,139 @@
+/* Keep both the privacy control and recording controls in the draggable bar. */
+body:is(.mini-mode, .privacy-mode) .titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  height: 46px;
+  padding: 0 10px 0 82px;
+  gap: 8px;
+}
+body:is(.mini-mode, .privacy-mode) .tb-left,
+body:is(.mini-mode, .privacy-mode) .tb-right > :not(#btnToggleMini, #btnPrivacy),
+body:is(.mini-mode, .privacy-mode) .recording-dock > :is(.select-asr, .dock-sep) {
+  display: none !important;
+}
+body:is(.mini-mode, .privacy-mode) :is(.tb-center, .tb-right) {
+  display: flex;
+  position: static;
+  transform: none;
+  width: auto;
+  flex: none;
+  gap: 5px;
+}
+body:is(.mini-mode, .privacy-mode) :is(#btnPrivacy, #btnToggleMini) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  min-width: 30px;
+  padding: 0 6px;
+  -webkit-app-region: no-drag;
+}
+body.mini-mode .recording-dock { gap: 6px; padding: 2px 3px 2px 8px; }
+body.mini-mode #recTimer { display: inline; font-size: 12px; }
+body.mini-mode #btnRecord { font-size: 12px; padding: 0 11px; height: 28px; }
+body.mini-mode .workspace { grid-template-columns: minmax(0, 1fr); padding: 6px; }
+body.mini-mode #paneRight { display: flex; min-width: 0; }
+body.mini-mode .pulse-section { max-height: min(25vh, 160px); padding: 8px 10px; }
+body.mini-mode .pulse-head { margin-bottom: 4px; }
+body.mini-mode .pulse-card { flex-shrink: 0; }
+body.mini-mode .pulse-list { min-height: 0; overflow-y: auto; }
+body.mini-mode .hero-actions {
+  gap: 6px;
+  padding: 8px 10px;
+}
+body.mini-mode .hero-actions .btn-hero {
+  gap: 5px;
+  padding: 7px 4px;
+  font-size: 12px;
+}
+body.mini-mode .rescue-card {
+  display: flex;
+  flex-direction: column;
+  margin: 8px 10px 0;
+  max-height: 45vh;
+  padding: 8px;
+  overflow-wrap: anywhere;
+}
+body.mini-mode .rescue-card-head,
+body.mini-mode .rescue-opt,
+body.mini-mode .rescue-footer { position: static; flex: none; }
+body.mini-mode .rescue-diagnosis { max-height: 12vh; overflow-y: auto; }
+body.mini-mode .rescue-options { min-height: 0; overflow-y: auto; }
+/* Keep the rescue choices usable even on the shortest floating window. */
+body.mini-mode #paneRight:has(.empty-chat) .rescue-card {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  margin-bottom: 8px;
+}
+body.mini-mode #paneRight:has(.empty-chat) .rescue-options { flex: 1; }
+body.mini-mode .rescue-card:not(.hidden) ~ .chat-feed:has(.empty-chat) { display: none; }
+body.mini-mode .chat-feed { padding: 10px; overflow-wrap: anywhere; }
+body.mini-mode .empty-chat { padding: 8px; }
+body.mini-mode .composer { padding: 7px 10px 10px; }
+body.mini-mode .composer-meta { gap: 8px; }
+body.mini-mode .composer-meta button { white-space: nowrap; }
+body.mini-mode .model-pill {
+  min-width: 0;
+  margin-right: auto;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.mini-marker { display: none; }
+body.mini-mode .mini-marker { display: inline-block; color: var(--primary); }
+body.mini-mode .toast { max-width: 92vw; width: max-content; overflow-wrap: anywhere; border-radius: 9px; }
+
+/* The tray can switch to mini with any dialog already open. */
+body.mini-mode .modal-backdrop { padding: 8px; }
+body.mini-mode .modal { max-height: 95vh; overflow-wrap: anywhere; }
+body.mini-mode .modal-body { padding: 10px; }
+body.mini-mode .modal-body > * { flex-shrink: 0; min-width: 0; }
+body.mini-mode .modal :is(.settings-grid, .api-grid, .delivery-bar) {
+  grid-template-columns: minmax(0, 1fr);
+}
+body.mini-mode .modal :is(.format-pills, .vault-path-bar, .studio-gen-row, .mat-toolbar, .mat-toolbar-left, .history-merge-controls, .modal-foot) {
+  flex-wrap: wrap;
+}
+body.mini-mode .modal input { min-width: 0; }
+body.mini-mode .modal .row-input-btn button { flex-shrink: 0; }
+
+/* Allow only recording controls and the transcript onto the shared screen.
+   Keep dialogs mounted so an unsaved draft survives entering presentation mode. */
+.privacy-notice { display: none; }
+body.privacy-mode #btnPrivacy { background: var(--primary-soft); color: var(--primary); }
+body.privacy-mode .privacy-notice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  align-items: center;
+  padding: 9px 18px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.privacy-notice strong { color: var(--primary); }
+.privacy-warning { color: var(--danger); font-weight: 600; }
+.privacy-warning:empty { display: none; }
+body.privacy-mode .workspace { grid-template-columns: minmax(0, 1fr); padding-top: 0; }
+body.privacy-mode #paneRight,
+body.privacy-mode #paneLeft > :not(.transcript-wrap),
+body.privacy-mode :is(.modal-backdrop, .toast, .first-run-bar, [popover]) {
+  display: none !important;
+}
+body.privacy-mode .transcript-wrap > :not(#transcriptArea),
+body.privacy-mode.mini-mode .privacy-notice label,
+body.privacy-mode:not(:has(#showSharedTranscript:checked)) .workspace,
+body.privacy-mode.mini-mode .workspace { display: none !important; }
+body.privacy-mode:not(:has(#showSharedTranscript:checked)) .privacy-notice,
+body.privacy-mode.mini-mode .privacy-notice {
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  padding: 22px;
+  background: var(--surface);
+}
+body.privacy-mode:not(:has(#showSharedTranscript:checked)) .privacy-notice strong { font-size: 15px; margin-bottom: 5px; }
+
+body.mini-mode .topic-source { display: none; }

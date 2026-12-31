@@ -1,0 +1,124 @@
+/* Shared visual tokens. Mini and privacy overrides load after this file. */
+:root {
+  --text: #131c2d;
+  --muted: #657184;
+  --border: #e6e9ee;
+  --primary: #245dec;
+  --radius: 15px;
+}
+
+button, input, select { font-family: inherit; }
+button:disabled { cursor: default; opacity: .56; }
+button:focus-visible, select:focus-visible, input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.ui-icon {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  flex-shrink: 0;
+}
+.pane, .modal-body > *, .settings-card { min-width: 0; }
+.modal-head, .modal-foot { flex-shrink: 0; }
+#modalMaterials .modal-foot .checkbox-mini { margin-right: auto; white-space: nowrap; }
+.modal-body .field-label { color: var(--text-secondary); }
+.first-run-info > span { white-space: nowrap; }
+.first-run-info code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Keep the recording control stable as the meeting name changes. */
+body:not(.mini-mode) .titlebar { height: 50px; background: var(--surface); }
+.title-input { width: auto; min-width: 0; max-width: min(32vw, 540px); flex: 1; text-overflow: ellipsis; }
+.select-project, .select-asr { field-sizing: content; text-overflow: ellipsis; }
+body:not(.mini-mode,.is-recording,.is-finishing) .recording-dock {
+  background: transparent;
+  border-color: transparent;
+  padding: 0;
+  gap: 12px;
+}
+body:not(.mini-mode,.is-recording,.is-finishing) .recording-dock :is(.dock-sep, .rec-timer, .wave-canvas) {
+  display: none;
+}
+body:not(.mini-mode) .btn-rec { min-height: 30px; padding-inline: 15px; }
+.btn-tb { min-height: 29px; }
+.tb-right .btn-tb-icon { justify-content: center; min-width: 29px; }
+@media (max-width: 1080px) {
+  .tb-right .btn-tb span { display: none; }
+  .titlebar { gap: 8px; }
+  .select-project { max-width: 108px; }
+}
+
+/* Only show additional rows when there are materials, speakers or live updates. */
+.pane-left .pane-head { min-height: 48px; padding-block: 8px; }
+.pane-title { min-width: 0; }
+.pane-title-text, .pane-actions { flex-shrink: 0; }
+.pane-title .meta-count { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.context-shelf {
+  padding: 8px 16px;
+  background: #fafbfd;
+  border-radius: 0;
+  gap: 8px;
+}
+.context-shelf.drag-over { outline-offset: -3px; }
+#btnAddMaterial { display: inline-flex; align-items: center; gap: 4px; }
+#btnAddMaterial .ui-icon { width: 14px; height: 14px; }
+.context-shelf .checkbox-mini { font-size: 12px; }
+.context-shelf label:has(:disabled) { cursor: help; }
+.context-shelf label:has(:disabled) input { display: none; }
+.context-shelf .speaker-bar { padding: 0; border: 0; }
+.context-shelf .doc-chips:empty, .speaker-bar:has(.speaker-chips:empty) { display: none; }
+.context-shelf :is(.doc-chips, .speaker-chips) {
+  max-height: 64px;
+  overflow-y: auto;
+  padding: 2px;
+}
+.doc-chip, .speaker-chip { min-width: 0; max-width: 100%; }
+.doc-chip .doc-chip-label, .speaker-chip > span:nth-child(2) {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  line-height: 1.5;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.doc-chip .doc-chip-label:hover { color: var(--primary); }
+.doc-chip .remove-doc { font-size: 16px; min-width: 16px; }
+body:not(.is-recording,.is-finishing,.has-asr-warning) .live-strip { display: none; }
+body.has-asr-warning .live-strip { color: #914712; background: var(--warn-soft); }
+body.has-asr-warning .live-dot { background: var(--warn); box-shadow: none; }
+
+.transcript-wrap { position: relative; }
+.transcript-editor { min-width: 0; }
+.transcript-empty {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 2% 16px 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+body:not(.is-recording,.is-finishing,.has-asr-warning,.has-ended)
+  .transcript-editor:placeholder-shown:not(:focus) + .transcript-empty { display: flex; }
+.mic-mark { color: var(--primary); width: 126px; margin-bottom: 6px; }
+.transcript-empty strong { color: var(--text); font-size: 16px; font-weight: 600; }
+.meeting-location { display: flex; align-items: center; min-width: 0; }
+.meeting-location .foot-path { font-size: 12px; }
+.meeting-location .save-label { white-space: nowrap; }
+.meeting-location .save-label::before { content: "·"; margin: 0 7px 0 3px; }
+.pane-left .pane-foot { background: var(--surface); }
+body.has-ended.has-transcript #btnGenMinutes:hover { background: var(--primary-hover); }
+@media (max-width: 1000px) {
+  .pane-left :is(.pane-head, .context-shelf, .pane-foot) { padding-inline: 12px; }
+  .pane-left .btn-ghost { padding-inline: 6px; }
+  .context-shelf :is(.docs-label-group, .speaker-actions) { gap: 6px; }
+}
