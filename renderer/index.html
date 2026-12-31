@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>会中军师 · Mac 独立桌面版</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- Native macOS Titlebar / Header -->
+    <header class="titlebar">
+      <div class="tb-left">
+        <div class="project-picker">
+          <select id="projectSelect" class="select-project" title="切换项目记忆空间（不同项目记忆独立隔离）"></select>
+          <button class="btn-tiny" id="btnNewProject" title="新建项目记忆空间">＋</button>
+        </div>
+        <input type="text" id="meetingTitle" class="title-input" placeholder="输入本场会议名称…" />
+      </div>
+
+      <div class="tb-center">
+        <select id="asrEngineSelect" class="select-asr" title="实时语音转文字引擎（零音频留存）">
+          <option value="mac_native">🎙️ macOS 原生转写（免费·零延迟）</option>
+          <option value="local_whisper" id="optWhisper">🔒 M5 本机 Whisper 离线转写</option>
+          <option value="gemini_audio">🎯 Gemini 音频分段转写</option>
+        </select>
+        <div class="rec-capsule">
+          <canvas id="waveCanvas" width="58" height="22" class="wave-canvas"></canvas>
+          <span class="rec-timer" id="recTimer">00:00</span>
+          <button class="btn-rec" id="btnRecord">● 开始录音</button>
+        </div>
+      </div>
+
+      <div class="tb-right">
+        <button class="btn-tb" id="btnOpenInbox" title="历史讯飞转写收件箱与每日 MCP 提炼配置">📥 讯飞/MCP</button>
+        <button class="btn-tb" id="btnOpenMemory" title="分项目本地记忆库（全局+项目+外部Antigravity目录）">🧠 记忆库</button>
+        <button class="btn-tb" id="btnOpenHistory" title="本项目的历史会议记录">📚 历史</button>
+        <button class="btn-tb" id="btnOpenSettings" title="双通道 Ultra / API / 快捷键设置">⚙️</button>
+        <button class="btn-tb" id="btnPinTop" title="窗口置顶">📌</button>
+        <button class="btn-tb btn-mini-toggle" id="btnToggleMini" title="一键切换迷你置顶浮窗 / 完整大窗">🪶 小窗</button>
+      </div>
+    </header>
+
+    <!-- First-Run Custom Memory Root Banner -->
+    <div class="first-run-bar hidden" id="firstRunBar">
+      <span>📁 本地工作记忆库根目录：<code id="firstRunPath"></code></span>
+      <div class="first-run-actions">
+        <button class="btn-xs btn-primary-xs" id="btnPickRootNow">选择我指定的文件夹</button>
+        <button class="btn-xs" id="btnAcceptDefaultRoot">使用默认路径</button>
+      </div>
+    </div>
+
+    <!-- Main Dual-Pane Workspace -->
+    <main class="workspace">
+      <!-- LEFT PANE (Hidden automatically in Mini Floating Mode) -->
+      <section class="pane pane-left" id="paneLeft">
+        <!-- Uploaded Reference Docs Strip -->
+        <div class="docs-strip">
+          <div class="docs-head">
+            <span class="docs-label">📄 本场参考材料 / 待解读底稿</span>
+            <div class="docs-btns">
+              <label class="checkbox-mini" title="导入的 PDF/Word/PPT/讯飞文档同时沉淀到本项目的 knowledge/ 记忆库">
+                <input type="checkbox" id="chkAddToKnowledge" checked />
+                <span>同时纳入项目记忆</span>
+              </label>
+              <button class="btn-xs" id="btnImportDocs">＋ 拖入/选择 PDF·Word·PPT</button>
+              <button class="btn-xs" id="btnPasteIflydocs">📋 粘贴讯飞文档</button>
+            </div>
+          </div>
+          <div class="doc-chips" id="docChips">
+            <span class="doc-empty">可导入 PDF / Word (.docx) / PPT (.pptx) / 讯飞文档作为底稿，供救场与出大纲联动解读</span>
+          </div>
+        </div>
+
+        <!-- Transcript Header -->
+        <div class="pane-head">
+          <div class="pane-title">
+            <span>实时转写稿</span>
+            <span class="badge" id="wordCountBadge">0 字</span>
+            <span class="save-label" id="saveStatus">不保留原始录音 · 仅存文字</span>
+          </div>
+          <div class="pane-actions">
+            <button class="btn-ghost" id="btnPolish" title="使用 Ultra 深度通道修正错别字、补全标点">✨ Ultra 精校</button>
+            <button class="btn-ghost" id="btnMarker" title="插入重点时间戳标记">⭐ 标记</button>
+            <button class="btn-ghost" id="btnNewMeeting" title="保存当前并开启新会议">＋ 新会</button>
+            <button class="btn-ghost" id="btnSaveNow" title="立即保存为本地 .md">💾 保存</button>
+          </div>
+        </div>
+
+        <!-- Live Interim Speech Bar -->
+        <div class="live-strip">
+          <span class="live-dot" id="liveDot"></span>
+          <span class="live-text" id="interimText">点击顶部「● 开始录音」启动免费实时转写，也可直接粘贴文字稿进行测试。</span>
+        </div>
+
+        <!-- Transcript Textarea -->
+        <div class="transcript-wrap">
+          <textarea
+            id="transcriptArea"
+            class="transcript-editor"
+            placeholder="实时语音转写会按时间戳自动追加到这里…&#10;&#10;你也可以随时直接编辑纠错、补充笔记，或粘贴讯飞听见转写内容。"
+          ></textarea>
+        </div>
+
+        <!-- Left Footer -->
+        <div class="pane-foot">
+          <span class="foot-path" id="meetingPathHint">projects/默认项目/meetings/</span>
+          <div class="foot-btns">
+            <button class="btn-sm" id="btnGenMinutes">📝 会后纪要</button>
+            <button class="btn-sm" id="btnDistillNow">✨ 沉淀本场记忆</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT PANE (Always visible — transforms cleanly into Mini Floating Strip) -->
+      <section class="pane pane-right" id="paneRight">
+        <!-- Pre-meeting Goal (hidden in mini mode) -->
+        <div class="goal-box" id="goalBox">
+          <button class="goal-toggle" id="btnToggleGoal">
+            <span>📌 本场目标与底线</span>
+            <span class="goal-preview" id="goalPreview">点击展开填写（会中 AI 自动携带）</span>
+            <span id="goalChevron">▾</span>
+          </button>
+          <div class="goal-body hidden" id="goalBody">
+            <textarea
+              id="meetingGoal"
+              rows="2"
+              placeholder="例：今天对齐这份材料的 3 个解读方向并拍板方案；底线是不能砍掉核心数据支撑。"
+            ></textarea>
+          </div>
+        </div>
+
+        <!-- Topic-based Pulse Cards Section -->
+        <div class="pulse-section">
+          <div class="pulse-head">
+            <div class="pulse-title">
+              <span>🫀 内容节点脉搏</span>
+              <span class="badge" id="pulseCountBadge">0 节点</span>
+            </div>
+            <div class="pulse-controls">
+              <label class="checkbox-mini" title="开启后每新增约 260 字由 Ultra 快思考通道静默检测话题切换">
+                <input type="checkbox" id="chkAutoPulse" checked />
+                <span>自动分段</span>
+              </label>
+              <button class="btn-ghost-xs" id="btnForcePulse" title="立即分析当前讨论节点">🔄 刷新</button>
+            </div>
+          </div>
+          <div class="pulse-list" id="pulseList">
+            <div class="pulse-empty">
+              开始讨论后，后台哨兵会按<strong>内容节点（话题切换）</strong>自动更新或新开脉搏卡片，不打断思路。
+            </div>
+          </div>
+        </div>
+
+        <!-- Dual Core Action Buttons -->
+        <div class="hero-actions">
+          <button class="btn-hero btn-rescue" id="btnRescue">
+            <span class="hero-icon">🆘</span>
+            <span class="hero-copy">
+              <strong>救场</strong>
+              <small>AI 猜困境 · 多选破局</small>
+            </span>
+          </button>
+          <button class="btn-hero btn-outline" id="btnOpenOutlineStudio">
+            <span class="hero-icon">✍️</span>
+            <span class="hero-copy">
+              <strong>提炼意图 / 出材料</strong>
+              <small>HTML · 讯飞文档 · PPT</small>
+            </span>
+          </button>
+        </div>
+
+        <!-- Inline Rescue Multi-Select Confirmation Card (Step 1 -> Step 2) -->
+        <div class="rescue-card hidden" id="rescueCard">
+          <div class="rescue-card-head">
+            <span>🤖 AI 推测当前困境</span>
+            <button class="btn-close-xs" id="btnCloseRescueCard">✕</button>
+          </div>
+          <div class="rescue-diagnosis" id="rescueDiagnosis">正在结合本地记忆分析当前语境…</div>
+          <div class="rescue-options" id="rescueOptions"></div>
+          <div class="rescue-footer">
+            <input type="text" id="rescueExtraInput" class="input-sm" placeholder="可选：补充一句你的想法或指定追问对象…" />
+            <button class="btn-confirm-rescue" id="btnConfirmRescue">✅ 确认生成</button>
+          </div>
+        </div>
+
+        <!-- Streaming Copilot Output Feed -->
+        <div class="chat-feed" id="chatFeed">
+          <div class="empty-chat" id="emptyChat">
+            <div class="empty-chat-title">会中军师已待命</div>
+            <p>讨论没方向时点 <strong>「🆘 救场」</strong>，勾选 1 个或多个推测方向即可秒拿破局原话；</p>
+            <p>聊完写作方向后点 <strong>「✍️ 提炼意图 / 出材料」</strong>，结合四层记忆出大纲并一键生成或移交 Antigravity。</p>
+          </div>
+        </div>
+
+        <!-- Free Composer -->
+        <div class="composer">
+          <div class="composer-meta">
+            <button class="model-pill" id="activeModelPill" title="点击配置快/深双通道模型">🚀 Ultra 双通道</button>
+            <button class="btn-link-xs" id="btnClearChat">清空回答</button>
+          </div>
+          <div class="composer-row">
+            <textarea id="questionInput" rows="2" placeholder="也可以直接输入问题（Enter 发送，Shift+Enter 换行）…"></textarea>
+            <button class="btn-send" id="btnSend">发送</button>
+            <button class="btn-stop hidden" id="btnStop">停止</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ==================== MODAL: Writing Intent & Outline Studio ==================== -->
+  <div class="modal-backdrop hidden" id="modalOutline">
+    <div class="modal modal-xl">
+      <div class="modal-head">
+        <h2>✍️ 提炼写作意图 · 四层记忆联动出稿工作台</h2>
+        <button class="btn-close" data-close="modalOutline">✕</button>
+      </div>
+      <div class="modal-body outline-studio-body">
+        <!-- Step 0: Select Topic Nodes & Format -->
+        <div class="studio-section">
+          <div class="studio-row-between">
+            <label class="field-label m0">1. 选择要纳入本次写作的讨论范围（可勾选特定内容节点过滤闲聊）</label>
+            <div class="format-pills" id="formatPills">
+              <button type="button" class="fmt-pill active" data-format="iflydocs">📄 讯飞文档格式</button>
+              <button type="button" class="fmt-pill" data-format="html">🌐 HTML 网页稿</button>
+              <button type="button" class="fmt-pill" data-format="pptx">📊 PPT (.pptx)</button>
+            </div>
+          </div>
+          <div class="topic-selector" id="outlineTopicCheckboxes"></div>
+          <div class="studio-gen-row">
+            <input
+              type="text"
+              id="outlineExtraHint"
+              class="input-ctrl"
+              placeholder="可选补充要求（如：写给分管VP看、控制在8页PPT内、重点突出成本收益对比）…"
+            />
+            <button class="btn-primary" id="btnGenerateOutline">🧠 结合四层记忆生成意图单</button>
+          </div>
+        </div>
+
+        <!-- Step 1: Editable Intent & Outline Confirmation Sheet -->
+        <div class="studio-section hidden" id="outlineConfirmSection">
+          <div class="memory-alerts" id="memoryAlertsBox"></div>
+
+          <label class="field-label" for="outlineTitle">文稿标题</label>
+          <input type="text" id="outlineTitle" class="input-ctrl" />
+
+          <label class="field-label" for="outlineCoreIntent">🎯 核心主旨与材料解读立场（可直接修改）</label>
+          <textarea id="outlineCoreIntent" rows="3"></textarea>
+
+          <div class="studio-row-between mt-8">
+            <label class="field-label m0">🧭 结构大纲与写作方向（勾选保留、可直接编辑文字或新增条目）</label>
+            <button class="btn-xs" id="btnAddOutlineItem">＋ 新增一条</button>
+          </div>
+          <div class="outline-items-list" id="outlineItemsList"></div>
+
+          <label class="field-label" for="outlineExclusions">🚫 排除雷区与约束要求</label>
+          <textarea id="outlineExclusions" rows="2"></textarea>
+
+          <!-- Step 2: Dual Delivery Actions -->
+          <div class="delivery-bar">
+            <button class="btn-delivery btn-instant" id="btnInstantDraft">
+              ⚡ 现场立刻出初稿（30 秒速出）
+            </button>
+            <button class="btn-delivery btn-handoff" id="btnHandoffAntigravity">
+              🚀 打包移交 Antigravity 精做终稿（带全部记忆指针）
+            </button>
+          </div>
+        </div>
+
+        <!-- Step 2 Result: Draft Preview / Handoff Result / Verbal Revision -->
+        <div class="studio-section hidden" id="draftResultSection">
+          <div class="draft-banner" id="draftResultBanner"></div>
+          <div class="draft-actions-bar" id="draftActionsBar"></div>
+          <pre class="draft-preview" id="draftPreviewBox"></pre>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn-secondary" data-close="modalOutline">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: Memory Vault & Project Space ==================== -->
+  <div class="modal-backdrop hidden" id="modalMemory">
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <h2>🧠 分项目本地 Markdown 记忆库</h2>
+        <button class="btn-close" data-close="modalMemory">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="vault-path-bar">
+          <span>当前项目：<strong id="memProjectName"></strong></span>
+          <button class="btn-xs" id="btnRevealVault">📂 在 Finder 中打开</button>
+        </div>
+
+        <label class="field-label" for="memExternalDir">🔗 挂载外部 Antigravity 项目/记忆目录（出大纲与移交时自动联动）</label>
+        <div class="row-input-btn">
+          <input type="text" id="memExternalDir" class="input-ctrl" placeholder="留空或点击右侧选择你电脑上已有的 Antigravity 项目文件夹" />
+          <button class="btn-secondary" id="btnPickExternalDir">选择目录</button>
+        </div>
+
+        <label class="field-label" for="memProjectContext">1. 本项目背景与关键人画像 (projects/&lt;项目&gt;/context.md)</label>
+        <textarea id="memProjectContext" rows="4"></textarea>
+
+        <label class="field-label" for="memProjectMemory">2. 本项目常青记忆与避坑红线 (projects/&lt;项目&gt;/memory.md)</label>
+        <textarea id="memProjectMemory" rows="6"></textarea>
+
+        <label class="field-label" for="memGlobalProfile">3. 全局人设与写作风格（跨项目共享 global/profile.md）</label>
+        <textarea id="memGlobalProfile" rows="4"></textarea>
+
+        <label class="field-label" for="memSystemPrompt">4. 救场极简输出规则 (global/system_prompt.md)</label>
+        <textarea id="memSystemPrompt" rows="4"></textarea>
+
+        <div class="knowledge-list-wrap">
+          <div class="field-label">📚 本项目已纳入记忆库的知识文档 (knowledge/)</div>
+          <div id="knowledgeFilesList" class="mini-file-list">暂无</div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn-secondary" data-close="modalMemory">取消</button>
+        <button class="btn-primary" id="btnSaveMemory">保存到本地 Markdown</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: Inbox & Daily MCP Distillation ==================== -->
+  <div class="modal-backdrop hidden" id="modalInbox">
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <h2>📥 历史讯飞转写收件箱 & 每日 MCP 记忆提炼</h2>
+        <button class="btn-close" data-close="modalInbox">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="mcp-card">
+          <h3>1. 批量导入历史讯飞转写 / 外部文档（自动打上 <code>distilled: false</code> 标记）</h3>
+          <p class="card-desc">把你以前积攒的讯飞听见转写（.docx / .txt / .pdf / .srt）或零散工作文档导入收件箱，晚上大模型通过 MCP 跑每日提炼时会自动归类并入常青记忆库，绝不重不漏。</p>
+          <div class="btn-row-inline">
+            <button class="btn-primary" id="btnImportToInbox">📂 批量导入历史讯飞转写文件</button>
+            <button class="btn-secondary" id="btnOpenInboxFolder">在 Finder 打开 inbox/</button>
+          </div>
+          <div id="inboxList" class="mini-file-list mt-8"></div>
+        </div>
+
+        <div class="mcp-card">
+          <h3>2. 接入你的本地 MCP Server（Antigravity / Claude 即插即用）</h3>
+          <p class="card-desc">把下方配置复制到 Antigravity 的 <code>mcp_config.json</code> 中，你的大模型就能直接调用 <code>list_undistilled_work</code> / <code>read_project_memory</code> / <code>commit_daily_distillation</code> / <code>search_memory</code> 等 5 个工具完成每日工作提炼。</p>
+          <pre class="code-box" id="mcpSnippetBox"></pre>
+          <div class="btn-row-inline mt-8">
+            <button class="btn-primary" id="btnCopyMcpJson">📋 复制 MCP 配置 JSON</button>
+            <button class="btn-secondary" id="btnCopyDailyPrompt">📋 复制每日提炼指令模板</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn-secondary" data-close="modalInbox">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: Settings ==================== -->
+  <div class="modal-backdrop hidden" id="modalSettings">
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <h2>⚙️ 双通道模型、目录与快捷键设置</h2>
+        <button class="btn-close" data-close="modalSettings">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="settings-grid">
+          <div class="settings-card">
+            <h3>⚡ 快思考通道（脉搏分段 & 救场初筛）</h3>
+            <label class="field-label">提供方</label>
+            <select id="fastProvider" class="input-ctrl">
+              <option value="agy_ultra">🚀 Antigravity Ultra (agy CLI·免Key)</option>
+              <option value="gemini">Google Gemini API</option>
+              <option value="deepseek">DeepSeek API</option>
+              <option value="claude">Anthropic Claude API</option>
+              <option value="local">本机 Ollama</option>
+            </select>
+            <label class="field-label">指定模型（Ultra 可留空自动默认）</label>
+            <input type="text" id="fastModel" class="input-ctrl" placeholder="例如 gemini-helium 或留空" />
+            <label class="field-label">Ultra 推理档位</label>
+            <select id="fastEffort" class="input-ctrl">
+              <option value="low">low（极速 1~2 秒）</option>
+              <option value="medium">medium</option>
+              <option value="high">high</option>
+            </select>
+            <button class="btn-xs mt-8" id="btnTestFast">🧪 测试快通道</button>
+          </div>
+
+          <div class="settings-card">
+            <h3>🧠 深思考通道（救场原话 & 出大纲/出稿）</h3>
+            <label class="field-label">提供方</label>
+            <select id="deepProvider" class="input-ctrl">
+              <option value="agy_ultra">🚀 Antigravity Ultra (agy CLI·免Key)</option>
+              <option value="claude">Anthropic Claude API</option>
+              <option value="gemini">Google Gemini API</option>
+              <option value="deepseek">DeepSeek API</option>
+              <option value="local">本机 Ollama</option>
+            </select>
+            <label class="field-label">指定模型（Ultra 可留空自动默认）</label>
+            <input type="text" id="deepModel" class="input-ctrl" placeholder="例如 gemini-neon 或留空" />
+            <label class="field-label">Ultra 推理档位</label>
+            <select id="deepEffort" class="input-ctrl">
+              <option value="low">low</option>
+              <option value="medium">medium（推荐平衡）</option>
+              <option value="high">high（深度推理）</option>
+            </select>
+            <button class="btn-xs mt-8" id="btnTestDeep">🧪 测试深通道</button>
+          </div>
+        </div>
+
+        <div class="test-box hidden" id="settingsTestBox"></div>
+
+        <details class="api-details">
+          <summary>🔑 备用 API Key 与本机 Ollama 配置（仅当你不用 Ultra CLI 时才需填写）</summary>
+          <div class="api-grid">
+            <div>
+              <label class="field-label">Gemini API Key（兼用于 Gemini 音频转写）</label>
+              <input type="password" id="keyGemini" class="input-ctrl" placeholder="AIza..." />
+            </div>
+            <div>
+              <label class="field-label">Claude API Key</label>
+              <input type="password" id="keyClaude" class="input-ctrl" placeholder="sk-ant-..." />
+            </div>
+            <div>
+              <label class="field-label">DeepSeek API Key</label>
+              <input type="password" id="keyDeepSeek" class="input-ctrl" placeholder="sk-..." />
+            </div>
+            <div>
+              <label class="field-label">本机 Ollama Base URL / 模型</label>
+              <div class="row-input-btn">
+                <input type="text" id="urlLocal" class="input-ctrl" placeholder="http://localhost:11434/v1" />
+                <input type="text" id="modelLocal" class="input-ctrl" placeholder="qwen2.5:14b" />
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <hr class="divider" />
+
+        <label class="field-label">📁 本地工作记忆库总目录</label>
+        <div class="row-input-btn">
+          <input type="text" id="cfgDataRoot" class="input-ctrl" readonly />
+          <button class="btn-secondary" id="btnChangeDataRoot">更改目录</button>
+        </div>
+
+        <div class="settings-grid mt-8">
+          <div>
+            <label class="field-label" for="cfgShortcut">⌨️ 全局隐身/唤出快捷键（Mac 中 Alt = Option）</label>
+            <input type="text" id="cfgShortcut" class="input-ctrl" value="Alt+Shift+M" />
+          </div>
+          <div>
+            <label class="field-label" for="cfgPulseChars">🫀 触发语义分段检测的最少新增字数</label>
+            <input type="number" id="cfgPulseChars" class="input-ctrl" min="120" max="1000" value="260" />
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn-secondary" data-close="modalSettings">取消</button>
+        <button class="btn-primary" id="btnSaveSettings">保存全部设置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: Meeting History ==================== -->
+  <div class="modal-backdrop hidden" id="modalHistory">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>📚 本项目历史会议记录</h2>
+        <button class="btn-close" data-close="modalHistory">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="historyList" class="mini-file-list">加载中…</div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn-secondary" data-close="modalHistory">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: New Project / Paste iFlydocs ==================== -->
+  <div class="modal-backdrop hidden" id="modalPromptBox">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="promptBoxTitle">操作</h2>
+        <button class="btn-close" data-close="modalPromptBox">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label" id="promptBoxLabel1">名称</label>
+        <input type="text" id="promptBoxInput1" class="input-ctrl" />
+        <div id="promptBoxAreaWrap" class="hidden">
+          <label class="field-label" id="promptBoxLabel2">正文内容</label>
+          <textarea id="promptBoxTextarea" rows="8" placeholder="直接粘贴讯飞文档正文或参考内容…"></textarea>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn-secondary" data-close="modalPromptBox">取消</button>
+        <button class="btn-primary" id="btnPromptBoxConfirm">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,62 @@
+{
+  "name": "meeting-copilot-desktop",
+  "productName": "会中军师",
+  "version": "1.0.0",
+  "description": "M5 Mac 独立实时录音转写与会中 AI 参谋桌面软件：按内容节点出脉搏卡、多选救场、四层记忆联动出大纲（HTML/讯飞文档/PPTX）、移交 Antigravity 精做与本地 MCP 每日记忆提炼。",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "compile-asr": "swiftc -O native-asr/mac_speech.swift -o native-asr/mac_speech -framework AVFoundation -framework Speech -framework Foundation",
+    "mcp": "node mcp/mcp-server.js",
+    "build:mac": "electron-builder --mac"
+  },
+  "dependencies": {
+    "jszip": "^3.10.1",
+    "pdf-parse": "^1.1.1",
+    "pptxgenjs": "^3.12.0"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.meetingcopilot.desktop",
+    "productName": "会中军师",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "services/**/*",
+      "mcp/**/*",
+      "renderer/**/*",
+      "assets/**/*",
+      "package.json",
+      "node_modules/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "native-asr",
+        "to": "native-asr"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "assets/icon.png",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "会中军师需要访问麦克风，用于 3~5 人线下会议的实时语音转文字（不保留原始录音文件）。",
+        "NSSpeechRecognitionUsageDescription": "会中军师需要调用 macOS 原生语音识别，以实现免费、零延迟的实时中文转写。"
+      }
+    }
+  }
+}
