@@ -3,11 +3,11 @@ import AVFoundation
 import Speech
 
 // mac_speech.swift - Continuous macOS Speech.framework recognizer (zh-CN)
-// Key design:
-// - NEVER cancels/restarts recognitionTask on short 2s pauses (avoids macOS Speech daemon stall).
-// - Keeps ONE recognitionTask alive for up to 50s and commits new sentences incrementally by delta.
-// - Smoothly finishes & rolls over at 50s with fresh SFSpeechRecognizer + 0.45s gap.
-// - Surfaces any Speech status/errors clearly to the UI instead of swallowing them silently.
+// Fixes:
+// - Explicitly requests macOS Microphone permission via AVCaptureDevice before tapping AVAudioEngine
+// - Does NOT force requiresOnDeviceRecognition = true (which stalls silently if Apple offline zh-CN pack isn't downloaded)
+// - Detects all-zero silent audio input (stale TCC permission after overwriting ad-hoc .app) and warns clearly
+// - Keeps ONE recognitionTask alive across sentences with 2.0s incremental pause commit + clean 50s rollover
 
 func emit(_ dict: [String: Any]) {
     if let data = try? JSONSerialization.data(withJSONObject: dict, options: []),
@@ -28,6 +28,7 @@ final class ContinuousSpeechRunner {
 
     private var rolloverTimer: Timer?
     private var pauseTimer: Timer?
+    private var silenceCheckTimer: Timer?
 
     private var currentSessionId: Int = 0
     private var latestFullText: String = ""
@@ -35,6 +36,7 @@ final class ContinuousSpeechRunner {
     private var lastCommittedText: String = ""
     private var lastCommittedAt: TimeInterval = 0
     private var lastLevelEmitAt: TimeInterval = 0
+    private var peakRmsSeen: Float = 0
     private var consecutiveErrors: Int = 0
     private var isStopping = false
     private var isTapInstalled = false
@@ -45,23 +47,33 @@ final class ContinuousSpeechRunner {
     }
 
     func start() {
-        SFSpeechRecognizer.requestAuthorization { status in
+        // Step 1: Request Microphone permission explicitly
+        AVCaptureDevice.requestAccess(for: .audio) { micGranted in
             DispatchQueue.main.async {
-                switch status {
-                case .authorized:
-                    self.startAudioAndRecognition()
-                case .denied:
-                    emit(["type": "error", "message": "macOS 语音识别权限被拒绝，请在「系统设置 → 隐私与安全性 → 语音识别」中允许本应用。"])
+                guard micGranted else {
+                    emit(["type": "error", "message": "麦克风权限被拒绝！请打开「系统设置 → 隐私与安全性 → 麦克风」勾选「会中军师」后重试。"])
                     exit(2)
-                case .restricted:
-                    emit(["type": "error", "message": "当前设备限制了系统语音识别服务。"])
-                    exit(2)
-                case .notDetermined:
-                    emit(["type": "error", "message": "语音识别权限未确定，请重试。"])
-                    exit(2)
-                @unknown default:
-                    emit(["type": "error", "message": "未知语音识别权限状态。"])
-                    exit(2)
+                }
+                // Step 2: Request Speech Recognition permission
+                SFSpeechRecognizer.requestAuthorization { status in
+                    DispatchQueue.main.async {
+                        switch status {
+                        case .authorized:
+                            self.startAudioAndRecognition()
+                        case .denied:
+                            emit(["type": "error", "message": "语音识别权限被拒绝！请在「系统设置 → 隐私与安全性 → 语音识别」勾选「会中军师」。"])
+                            exit(2)
+                        case .restricted:
+                            emit(["type": "error", "message": "当前设备限制了系统语音识别服务。"])
+                            exit(2)
+                        case .notDetermined:
+                            emit(["type": "error", "message": "语音识别权限未确定，请重试。"])
+                            exit(2)
+                        @unknown default:
+                            emit(["type": "error", "message": "未知语音识别权限状态。"])
+                            exit(2)
+                        }
+                    }
                 }
             }
         }
@@ -69,7 +81,7 @@ final class ContinuousSpeechRunner {
 
     private func startAudioAndRecognition() {
         guard let recognizer = speechRecognizer, recognizer.isAvailable else {
-            emit(["type": "error", "message": "macOS 语音识别器暂不可用（\(localeId)），请检查「系统设置 → 键盘 → 听写」或切换 M5 本机 Whisper。"])
+            emit(["type": "error", "message": "macOS 语音识别器暂不可用（\(localeId)），请检查网络连接或系统「听写」设置。"])
             exit(3)
         }
 
@@ -94,8 +106,12 @@ final class ContinuousSpeechRunner {
                                 let s = channelData[i]
                                 sum += s * s
                             }
-                            let rms = min(1.0, sqrt(sum / Float(count)) * 8.0)
-                            emit(["type": "level", "rms": Double(rms)])
+                            let rawRms = sqrt(sum / Float(count))
+                            if rawRms > self.peakRmsSeen {
+                                self.peakRmsSeen = rawRms
+                            }
+                            let visual = min(1.0, rawRms * 10.0)
+                            emit(["type": "level", "rms": Double(visual)])
                         }
                     }
                 }
@@ -113,12 +129,19 @@ final class ContinuousSpeechRunner {
 
         emit(["type": "status", "message": "ready"])
         beginRecognitionSegment()
+
+        // Warn clearly after 4s if macOS TCC is feeding pure 0.0 silence (happens when ad-hoc .app is overwritten)
+        silenceCheckTimer = Timer.scheduledTimer(withTimeInterval: 4.0, repeats: false) { [weak self] _ in
+            guard let self = self, !self.isStopping else { return }
+            if self.peakRmsSeen < 0.00001 {
+                emit(["type": "status", "message": "⚠️ 检测到麦克风输入全为静音！请去「系统设置 → 隐私与安全性 → 麦克风」取消再重新勾选「会中军师」，或检查默认输入设备。"])
+            }
+        }
     }
 
     private func extractUncommittedDelta(from fullText: String) -> String {
         if fullText.isEmpty { return "" }
         if fullText.count < committedCharCount {
-            // macOS internally started a fresh utterance
             committedCharCount = 0
         }
         let safeOffset = min(committedCharCount, fullText.count)
@@ -151,7 +174,6 @@ final class ContinuousSpeechRunner {
         currentSessionId += 1
         let mySessionId = currentSessionId
 
-        // Fresh recognizer instance avoids stale XPC state across 50s rollovers
         let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeId))
         speechRecognizer = recognizer
         guard let recognizer = recognizer, recognizer.isAvailable else {
@@ -162,12 +184,10 @@ final class ContinuousSpeechRunner {
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
+        // Let macOS automatically choose cloud or on-device (forcing on-device stalls if zh-CN pack isn't downloaded)
+        request.requiresOnDeviceRecognition = false
         if #available(macOS 13.0, *) {
             request.addsPunctuation = true
-        }
-        // Prefer on-device on Apple Silicon if available (no 60s server throttling)
-        if recognizer.supportsOnDeviceRecognition {
-            request.requiresOnDeviceRecognition = true
         }
 
         latestFullText = ""
@@ -200,7 +220,6 @@ final class ContinuousSpeechRunner {
                             return
                         } else if !liveDelta.isEmpty {
                             emit(["type": "partial", "text": liveDelta])
-                            // Commit sentence incrementally after 2.0s pause WITHOUT restarting the task!
                             self.resetPauseTimer(expectedSessionId: mySessionId)
                         }
                     }
@@ -213,9 +232,8 @@ final class ContinuousSpeechRunner {
                     self.committedCharCount = 0
                     self.consecutiveErrors += 1
 
-                    // Code 1110 = "No speech detected" (normal during silence)
                     if nsErr.code != 1110 {
-                        emit(["type": "status", "message": "语音分段续连中 (code \(nsErr.code))…"])
+                        emit(["type": "status", "message": "语音分段续连中 (code \(nsErr.code): \(nsErr.localizedDescription))"])
                     }
                     let backoff = min(3.0, 0.45 * Double(self.consecutiveErrors))
                     self.scheduleRollover(expectedSessionId: mySessionId, delay: backoff)
@@ -223,7 +241,6 @@ final class ContinuousSpeechRunner {
             }
         }
 
-        // Only roll over every 50 seconds (not on every sentence!)
         rolloverTimer = Timer.scheduledTimer(withTimeInterval: 50.0, repeats: false) { [weak self] _ in
             guard let self = self, !self.isStopping, mySessionId == self.currentSessionId else { return }
             self.commitDeltaIfAny()
@@ -235,7 +252,6 @@ final class ContinuousSpeechRunner {
         pauseTimer?.invalidate()
         pauseTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: false) { [weak self] _ in
             guard let self = self, !self.isStopping, expectedSessionId == self.currentSessionId else { return }
-            // Commit current sentence cleanly while keeping the SAME recognitionTask alive!
             self.commitDeltaIfAny()
         }
     }
@@ -253,7 +269,6 @@ final class ContinuousSpeechRunner {
         reqLock.unlock()
 
         endingReq?.endAudio()
-        // Use finish() rather than cancel() so macOS Speech daemon closes cleanly
         recognitionTask?.finish()
         recognitionTask = nil
 
@@ -270,6 +285,7 @@ final class ContinuousSpeechRunner {
         isStopping = true
         rolloverTimer?.invalidate()
         pauseTimer?.invalidate()
+        silenceCheckTimer?.invalidate()
 
         reqLock.lock()
         let endingReq = activeRequest
