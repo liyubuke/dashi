@@ -93,7 +93,7 @@ function renderProjectsDropdown() {
   projects.forEach((p) => {
     const opt = document.createElement('option');
     opt.value = p.name;
-    opt.textContent = `📁 ${p.name}`;
+    opt.textContent = p.name;
     if (p.name === activeProject) opt.selected = true;
     sel.appendChild(opt);
   });
@@ -106,8 +106,8 @@ function syncConfigToUI() {
 
   const wOpt = $('optWhisper');
   wOpt.textContent = capabilities.localWhisper
-    ? `🔒 M5 本机 Whisper (${capabilities.localWhisper.split('/').pop()})`
-    : '🔒 M5 本机 Whisper（需 pip install mlx-whisper）';
+    ? `M5 本机 Whisper (${capabilities.localWhisper.split('/').pop()})`
+    : 'M5 本机 Whisper（需安装 mlx-whisper）';
 
   const fastP = config.fastChannel?.provider || 'agy_ultra';
   const deepP = config.deepChannel?.provider || 'agy_ultra';
@@ -115,14 +115,20 @@ function syncConfigToUI() {
     ({ agy_ultra: 'Ultra', gemini: 'Gemini', deepseek: 'DeepSeek', claude: 'Claude', local: 'Ollama' }[p] || p);
   const agyReady = Boolean(capabilities.agyCli);
 
+  const pill = $('activeModelPill');
   if ((fastP === 'agy_ultra' || deepP === 'agy_ultra') && !agyReady) {
-    $('activeModelPill').textContent = '⚠️ 未检测到 agy CLI（点此配置）';
+    pill.textContent = '未检测到 agy CLI · 点击配置';
+    pill.classList.add('warn');
   } else {
-    $('activeModelPill').textContent = `🚀 快:${labelOf(fastP)} · 深:${labelOf(deepP)}`;
+    pill.textContent = `快:${labelOf(fastP)} · 深:${labelOf(deepP)}`;
+    pill.classList.remove('warn');
   }
 
   $('btnPinTop').classList.toggle('active', isAlwaysOnTop);
-  $('btnToggleMini').textContent = isMiniMode ? '🖥️ 大窗' : '🪶 小窗';
+  const miniText = $('miniToggleText');
+  const miniIconUse = $('miniToggleIcon')?.querySelector('use');
+  if (miniText) miniText.textContent = isMiniMode ? '大窗' : '小窗';
+  if (miniIconUse) miniIconUse.setAttribute('href', isMiniMode ? '#sf-expand' : '#sf-pip');
   document.body.classList.toggle('mini-mode', isMiniMode);
 }
 
@@ -351,10 +357,10 @@ function bindEvents() {
     showToast('已新建空白会议，上一场已自动归档');
   });
 
-  // Goal toggle
+  // Goal toggle (uses CSS spring chevron rotation via aria-expanded)
   $('btnToggleGoal').addEventListener('click', () => {
     const hidden = $('goalBody').classList.toggle('hidden');
-    $('goalChevron').textContent = hidden ? '▾' : '▴';
+    $('btnToggleGoal').setAttribute('aria-expanded', String(!hidden));
   });
   $('meetingGoal').addEventListener('input', updateGoalPreview);
 
@@ -413,19 +419,19 @@ function bindEvents() {
     const res = await api.pickAndParseDocs({ projectName: activeProject, addToKnowledge: false, toInbox: true });
     if (!res.canceled && res.docs?.length) {
       renderInboxList(res.inbox || []);
-      showToast(`✅ 已导入 ${res.docs.length} 份历史讯飞/外部文件到收件箱`);
+      showToast(`已导入 ${res.docs.length} 份历史文件到收件箱`);
     }
   });
   $('btnOpenInboxFolder').addEventListener('click', () => api.openPath(`${dataRoot}/inbox`));
   $('btnCopyMcpJson').addEventListener('click', async () => {
     const snippet = await api.getMcpConfigSnippet();
     await api.copyText(snippet.jsonText);
-    showToast('✅ 已复制 MCP 配置 JSON，直接粘贴到 Antigravity mcp_config.json');
+    showToast('已复制 MCP 配置 JSON，可直接粘贴到 Antigravity mcp_config.json');
   });
   $('btnCopyDailyPrompt').addEventListener('click', async () => {
     const snippet = await api.getMcpConfigSnippet();
     await api.copyText(snippet.dailyPromptTemplate);
-    showToast('✅ 已复制每日 MCP 提炼指令模板');
+    showToast('已复制每日 MCP 提炼指令模板');
   });
 
   $('btnOpenHistory').addEventListener('click', openHistoryModal);
@@ -440,7 +446,7 @@ function bindEvents() {
     if (!res.canceled) {
       await bootstrapApp();
       $('cfgDataRoot').value = dataRoot;
-      showToast(`✅ 已切换工作记忆库目录至 ${dataRoot}`);
+      showToast(`已切换工作记忆库目录至 ${dataRoot}`);
     }
   });
 
@@ -452,6 +458,35 @@ function bindEvents() {
     bg.addEventListener('click', (e) => {
       if (e.target === bg) bg.classList.add('hidden');
     });
+  });
+
+  // Native macOS keyboard navigation & shortcuts
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      const openModal = document.querySelector('.modal-backdrop:not(.hidden)');
+      if (openModal) {
+        openModal.classList.add('hidden');
+        return;
+      }
+      const rescue = $('rescueCard');
+      if (rescue && !rescue.classList.contains('hidden')) {
+        rescue.classList.add('hidden');
+      }
+    } else if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+      e.preventDefault();
+      openSettingsModal();
+    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      saveCurrentMeeting(true);
+    } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'm') {
+      e.preventDefault();
+      $('btnToggleMini').click();
+    }
+  });
+
+  // Redraw idle waveform cleanly when macOS switches Light/Dark appearance
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    if (!isRecording) drawIdleWave();
   });
 
   // Prompt Box confirm
@@ -470,6 +505,15 @@ async function toggleRecording() {
   else await startRecording();
 }
 
+function setRecordButtonState(recording) {
+  const btn = $('btnRecord');
+  const lbl = btn?.querySelector('.rec-label');
+  if (lbl) lbl.textContent = recording ? '停止录音' : '开始录音';
+  else if (btn) btn.textContent = recording ? '停止录音' : '开始录音';
+  btn?.classList.toggle('recording', recording);
+  $('recCapsule')?.classList.toggle('is-recording', recording);
+}
+
 async function startRecording() {
   const engine = $('asrEngineSelect').value;
 
@@ -486,8 +530,7 @@ async function startRecording() {
   }
 
   isRecording = true;
-  $('btnRecord').textContent = '■ 停止录音';
-  $('btnRecord').classList.add('recording');
+  setRecordButtonState(true);
   $('liveDot').classList.add('active');
   api.setRecordingIndicator(true);
   if (audioStream) {
@@ -508,7 +551,7 @@ async function startRecording() {
   if (engine === 'mac_native') {
     try {
       await api.startNativeSpeech(config?.asr?.locale || 'zh-CN');
-      $('interimText').textContent = '🎙️ 正在启动 macOS 原生实时语音识别…';
+      $('interimText').textContent = '正在启动 macOS 原生实时语音识别…';
     } catch (err) {
       showToast(err.message);
       await stopRecording();
@@ -525,8 +568,7 @@ let vadFlushFn = null;
 async function stopRecording() {
   isRecording = false;
   chunkLoopActive = false;
-  $('btnRecord').textContent = '● 开始录音';
-  $('btnRecord').classList.remove('recording');
+  setRecordButtonState(false);
   $('liveDot').classList.remove('active');
   $('interimText').textContent = '录音已停止（零原始音频留存，文字稿已自动保存）。';
   $('interimText').classList.remove('speaking');
@@ -825,9 +867,9 @@ function renderPulseList() {
   [...pulseNodes].reverse().forEach((node, revIdx) => {
     const num = pulseNodes.length - revIdx;
     const statusMap = {
-      smooth: { text: '🟢 推进中', cls: 'smooth' },
-      diverging: { text: '🟡 讨论发散', cls: 'diverging' },
-      stuck: { text: '🔴 陷入僵持', cls: 'stuck' },
+      smooth: { text: '推进中', cls: 'smooth' },
+      diverging: { text: '讨论发散', cls: 'diverging' },
+      stuck: { text: '陷入僵持', cls: 'stuck' },
     };
     const st = statusMap[node.status] || statusMap.smooth;
 
@@ -835,12 +877,12 @@ function renderPulseList() {
     card.className = `pulse-card status-${st.cls}${node.closed ? ' closed' : ''}`;
     card.innerHTML = `
       <div class="pulse-card-top">
-        <span class="pulse-card-title">${node.closed ? '✓ ' : ''}节点 ${num} · ${escapeHtml(node.title)}</span>
+        <span class="pulse-card-title">${node.closed ? '已完成 · ' : ''}节点 ${num} · ${escapeHtml(node.title)}</span>
         <span class="pulse-tag ${st.cls}">${node.closed ? '已归档' : st.text}</span>
       </div>
       <div class="pulse-summary">${escapeHtml(node.summary)}</div>
-      ${node.blindspot ? `<div class="pulse-blindspot">⚠️ 盲区：${escapeHtml(node.blindspot)}</div>` : ''}
-      ${node.stuckAlert ? `<div class="pulse-stuck-tip">🔴 该节点持续僵持，建议点击下方「🆘 救场」破局</div>` : ''}
+      ${node.blindspot ? `<div class="pulse-blindspot">盲区提醒：${escapeHtml(node.blindspot)}</div>` : ''}
+      ${node.stuckAlert ? `<div class="pulse-stuck-tip">该节点持续僵持，建议点击下方「会中救场」破局</div>` : ''}
     `;
     card.addEventListener('click', () => {
       if (isMiniMode) return;
@@ -857,7 +899,7 @@ function renderPulseList() {
 async function startRescueStep1() {
   const card = $('rescueCard');
   card.classList.remove('hidden');
-  $('rescueDiagnosis').textContent = '🤖 正在结合本地记忆与最近讨论推测当前困境…';
+  $('rescueDiagnosis').textContent = '正在结合本地记忆与最近讨论推测当前困境…';
   $('rescueOptions').innerHTML = '';
   $('rescueExtraInput').value = '';
   $('btnConfirmRescue').disabled = true;
@@ -1053,8 +1095,13 @@ function collectConfirmedOutline() {
 
 async function runInstantDraft(isRevision) {
   const btn = $('btnInstantDraft');
+  const setBtnLabel = (txt) => {
+    const sp = btn.querySelector('span');
+    if (sp) sp.textContent = txt;
+    else btn.textContent = txt;
+  };
   btn.disabled = true;
-  btn.textContent = isRevision ? '🔄 正在按刚才新讨论修订成稿…' : '⚡ 正在生成初稿，请稍候…';
+  setBtnLabel(isRevision ? '正在按新讨论修订成稿…' : '正在生成初稿，请稍候…');
 
   const confirmed = collectConfirmedOutline();
   const { excerpt } = getSelectedDiscussionForOutline();
@@ -1068,7 +1115,7 @@ async function runInstantDraft(isRevision) {
 
   if (isRevision && !revisionDiscussion) {
     btn.disabled = false;
-    btn.textContent = '⚡ 现场立刻出初稿（30 秒速出）';
+    setBtnLabel('现场立刻出初稿（30 秒速出）');
     return showToast('生成初稿后还没有新的口头讨论，请先聊几句修改意见或在顶部补充框输入');
   }
 
@@ -1090,13 +1137,13 @@ async function runInstantDraft(isRevision) {
         confirmedSnapshot: confirmed,
       };
       renderDraftResult(lastGeneratedDraft);
-      showToast(`✅ 已生成 v${res.version} 成稿：${res.filename}`);
+      showToast(`已生成 v${res.version} 成稿：${res.filename}`);
     }
   } catch (err) {
     showToast(`生成成稿失败：${err.message}`);
   } finally {
     btn.disabled = false;
-    btn.textContent = '⚡ 现场立刻出初稿（30 秒速出）';
+    setBtnLabel('现场立刻出初稿（30 秒速出）');
   }
 }
 
@@ -1558,7 +1605,8 @@ function renderReferenceDocs() {
   referenceDocs.forEach((doc, idx) => {
     const chip = document.createElement('span');
     chip.className = 'doc-chip';
-    chip.innerHTML = `<span>${doc.inKnowledge ? '🧠' : '📄'} ${escapeHtml(doc.name)} (${doc.text.length}字)</span><button title="移除">✕</button>`;
+    const tag = doc.inKnowledge ? '已入库' : '临时';
+    chip.innerHTML = `<span>${escapeHtml(doc.name)} · ${doc.text.length}字 (${tag})</span><button aria-label="移除材料" title="移除">✕</button>`;
     chip.querySelector('button').addEventListener('click', () => {
       referenceDocs.splice(idx, 1);
       renderReferenceDocs();
@@ -1570,9 +1618,12 @@ function renderReferenceDocs() {
 function renderEmptyChat() {
   $('chatFeed').innerHTML = `
     <div class="empty-chat" id="emptyChat">
+      <div class="empty-chat-emblem" aria-hidden="true">
+        <svg class="sf-icon"><use href="#sf-brand"/></svg>
+      </div>
       <div class="empty-chat-title">会中军师已待命</div>
-      <p>讨论没方向时点 <strong>「🆘 救场」</strong>，勾选 1 个或多个推测方向即可秒拿破局原话；</p>
-      <p>聊完写作方向后点 <strong>「✍️ 提炼意图 / 出材料」</strong>，结合四层记忆出大纲并一键生成或移交 Antigravity。</p>
+      <p>讨论陷入僵局时点击 <strong>会中救场</strong>，多选方向即可获得可直接说出口的破局原话；</p>
+      <p>对齐写作方向后点击 <strong>提炼意图 / 出材料</strong>，联动四层记忆生成大纲或移交 Antigravity。</p>
     </div>`;
 }
 
@@ -1592,10 +1643,10 @@ function appendChatCard(role, content) {
     const meta = document.createElement('div');
     meta.className = 'msg-meta';
     const left = document.createElement('span');
-    left.textContent = `🧠 ${activeProject}`;
+    left.textContent = `记忆空间 · ${activeProject}`;
     const copyBtn = document.createElement('button');
     copyBtn.className = 'btn-link-xs';
-    copyBtn.textContent = '📋 复制';
+    copyBtn.textContent = '复制';
     copyBtn.addEventListener('click', async () => {
       await api.copyText(card.dataset.raw || bubble.innerText);
       showToast('已复制回答');
@@ -1615,7 +1666,7 @@ function updateAssistantCard(card, text, reasoning = '') {
   const bubble = card.querySelector('.bubble');
   let html = '';
   if (reasoning) {
-    html += `<details class="reasoning-box"><summary>💭 思考过程 (${reasoning.length}字)</summary><div style="white-space:pre-wrap;margin-top:4px;">${escapeHtml(reasoning)}</div></details>`;
+    html += `<details class="reasoning-box"><summary>思考过程 (${reasoning.length} 字)</summary><div style="white-space:pre-wrap;margin-top:4px;">${escapeHtml(reasoning)}</div></details>`;
   }
   html += renderMarkdown(text);
   bubble.innerHTML = html;
@@ -1647,9 +1698,47 @@ function openPromptBox({ title, label1, placeholder1, showTextarea, label2, onCo
   setTimeout(() => $('promptBoxInput1').focus(), 40);
 }
 
-function startWaveVisualizer(stream) {
+function getWaveContext() {
   const canvas = $('waveCanvas');
+  const dpr = window.devicePixelRatio || 1;
+  const cssW = 56;
+  const cssH = 20;
+  if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+  }
   const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w: cssW, h: cssH };
+}
+
+function drawCapsuleBars(levels, active) {
+  const { ctx, w, h } = getWaveContext();
+  ctx.clearRect(0, 0, w, h);
+  const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+  ctx.fillStyle = active
+    ? (dark ? '#ff453a' : '#ff3b30')
+    : (dark ? 'rgba(255, 255, 255, 0.24)' : 'rgba(60, 60, 67, 0.24)');
+
+  const count = levels.length;
+  const barW = 2.6;
+  const gap = (w - barW * count) / Math.max(1, count - 1);
+  for (let i = 0; i < count; i++) {
+    const barH = Math.max(3, Math.min(h - 2, levels[i] * (h - 2)));
+    const x = i * (barW + gap);
+    const y = (h - barH) / 2;
+    const r = barW / 2;
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(x, y, barW, barH, r);
+    } else {
+      ctx.rect(x, y, barW, barH);
+    }
+    ctx.fill();
+  }
+}
+
+function startWaveVisualizer(stream) {
   const AC = window.AudioContext || window.webkitAudioContext;
   audioContext = new AC();
   const src = audioContext.createMediaStreamSource(stream);
@@ -1661,45 +1750,25 @@ function startWaveVisualizer(stream) {
     if (!isRecording) return;
     waveAnimId = requestAnimationFrame(draw);
     analyserNode.getByteFrequencyData(data);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    const bars = 10;
-    const gap = 2.5;
-    const w = (canvas.width - gap * (bars - 1)) / bars;
-    ctx.fillStyle = '#2563eb';
-    for (let i = 0; i < bars; i++) {
-      const h = Math.max(3, ((data[i + 2] || 0) / 255) * (canvas.height - 4));
-      ctx.fillRect(i * (w + gap), (canvas.height - h) / 2, w, h);
+    const levels = [];
+    for (let i = 0; i < 10; i++) {
+      levels.push(Math.max(0.16, (data[i + 2] || 0) / 255));
     }
+    drawCapsuleBars(levels, true);
   };
   draw();
 }
 
 function drawIdleWave() {
-  const canvas = $('waveCanvas');
-  const ctx = canvas.getContext('2d');
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  const bars = 10;
-  const gap = 2.5;
-  const w = (canvas.width - gap * (bars - 1)) / bars;
-  ctx.fillStyle = '#cbd5e1';
-  for (let i = 0; i < bars; i++) ctx.fillRect(i * (w + gap), (canvas.height - 4) / 2, w, 4);
+  const idleProfile = [0.22, 0.34, 0.26, 0.44, 0.30, 0.46, 0.28, 0.38, 0.24, 0.22];
+  drawCapsuleBars(idleProfile, false);
 }
 
-const waveHistory = new Array(10).fill(0.08);
+const waveHistory = new Array(10).fill(0.14);
 function drawWaveFromLevel(rms) {
-  const canvas = $('waveCanvas');
-  const ctx = canvas.getContext('2d');
   waveHistory.shift();
-  waveHistory.push(Math.max(0.08, Math.min(1, rms)));
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  const bars = waveHistory.length;
-  const gap = 2.5;
-  const w = (canvas.width - gap * (bars - 1)) / bars;
-  ctx.fillStyle = '#2563eb';
-  for (let i = 0; i < bars; i++) {
-    const h = Math.max(3, waveHistory[i] * (canvas.height - 4));
-    ctx.fillRect(i * (w + gap), (canvas.height - h) / 2, w, h);
-  }
+  waveHistory.push(Math.max(0.14, Math.min(1, rms * 1.35)));
+  drawCapsuleBars(waveHistory, true);
 }
 
 function formatNowTime() {

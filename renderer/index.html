@@ -3,49 +3,203 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>会中军师 · Mac 独立桌面版</title>
+  <meta name="color-scheme" content="light dark" />
+  <title>会中军师</title>
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
+  <!-- Curated SF-Symbols-inspired SVG Sprite (1.75px stroke, rounded caps & joins) -->
+  <svg xmlns="http://www.w3.org/2000/svg" class="svg-sprite" aria-hidden="true">
+    <defs>
+      <symbol id="sf-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 7a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.4.58l1.2 1.24a2 2 0 0 0 1.4.58H19a2 2 0 0 1 2 2v8.6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>
+      </symbol>
+      <symbol id="sf-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+        <path d="M12 5v14M5 12h14"/>
+      </symbol>
+      <symbol id="sf-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="9" y="3" width="6" height="11" rx="3"/>
+        <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/>
+      </symbol>
+      <symbol id="sf-tray" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 13l2.2-6.6A2 2 0 0 1 7.1 5h9.8a2 2 0 0 1 1.9 1.4L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5z"/>
+        <path d="M3 13h5.2a1.8 1.8 0 0 1 1.6 1 2.5 2.5 0 0 0 4.4 0 1.8 1.8 0 0 1 1.6-1H21"/>
+      </symbol>
+      <symbol id="sf-brain" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 4.5a3.5 3.5 0 0 0-6.5 1.8A3.2 3.2 0 0 0 4 9.2a3.3 3.3 0 0 0 1 6.1A3.4 3.4 0 0 0 12 18.5"/>
+        <path d="M12 4.5a3.5 3.5 0 0 1 6.5 1.8 3.2 3.2 0 0 1 1.5 2.9 3.3 3.3 0 0 1-1 6.1A3.4 3.4 0 0 1 12 18.5"/>
+        <path d="M12 4.5V19"/>
+      </symbol>
+      <symbol id="sf-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="8.5"/>
+        <path d="M12 7.5V12l3 1.8"/>
+      </symbol>
+      <symbol id="sf-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="3"/>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/>
+      </symbol>
+      <symbol id="sf-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 17v5M8.5 4h7l-1 6.5 2.5 2.5v1.5H7V13l2.5-2.5L8.5 4z"/>
+      </symbol>
+      <symbol id="sf-pip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2.5"/>
+        <rect x="12" y="11" width="6.5" height="5.5" rx="1.2" fill="currentColor" stroke="none"/>
+      </symbol>
+      <symbol id="sf-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2.5"/>
+        <path d="M11 4.5v15"/>
+      </symbol>
+      <symbol id="sf-doc" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5L14 3.5z"/>
+        <path d="M14 3.5v5h5M8.5 13h7M8.5 16.5h4.5"/>
+      </symbol>
+      <symbol id="sf-clipboard" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="8" y="3" width="8" height="3.5" rx="1"/>
+        <path d="M16 4.75h2a2 2 0 0 1 2 2v12.25a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6.75a2 2 0 0 1 2-2h2"/>
+      </symbol>
+      <symbol id="sf-sparkles" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>
+        <path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/>
+      </symbol>
+      <symbol id="sf-bookmark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6.5 4.5h11a1.5 1.5 0 0 1 1.5 1.5v14.5l-7-4-7 4V6a1.5 1.5 0 0 1 1.5-1.5z"/>
+      </symbol>
+      <symbol id="sf-save" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 4.5h11.5L19.5 7.5V19a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 19V6A1.5 1.5 0 0 1 6 4.5z"/>
+        <path d="M8 4.5v5h7v-5M8 14.5h8"/>
+      </symbol>
+      <symbol id="sf-pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 12h4l2.5-6.5 4 13L16.5 12H21"/>
+      </symbol>
+      <symbol id="sf-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20 11a8 8 0 1 0-2.1 5.4"/>
+        <path d="M20 5v6h-6"/>
+      </symbol>
+      <symbol id="sf-lifebuoy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="8.5"/>
+        <circle cx="12" cy="12" r="3.5"/>
+        <path d="M5.8 5.8l3.7 3.7M14.5 14.5l3.7 3.7M18.2 5.8l-3.7 3.7M9.5 14.5l-3.7 3.7"/>
+      </symbol>
+      <symbol id="sf-pen" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M16.5 4.5a2.1 2.1 0 0 1 3 3L8.5 18.5 4 20l1.5-4.5L16.5 4.5z"/>
+        <path d="M14 7l3 3"/>
+      </symbol>
+      <symbol id="sf-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M13 2.5L5.5 13h6l-1 8.5L18.5 11h-6L13 2.5z"/>
+      </symbol>
+      <symbol id="sf-arrow-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 18V6M6.5 11.5L12 6l5.5 5.5"/>
+      </symbol>
+      <symbol id="sf-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6.5 9.5L12 15l5.5-5.5"/>
+      </symbol>
+      <symbol id="sf-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>
+      </symbol>
+      <symbol id="sf-target" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="8.5"/>
+        <circle cx="12" cy="12" r="4.5"/>
+        <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>
+      </symbol>
+      <symbol id="sf-send-pkg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 3L10 14M21 3l-6.5 18-3.8-7.2L3.5 10 21 3z"/>
+      </symbol>
+      <symbol id="sf-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="8.5"/>
+        <path d="M3.5 12h17M12 3.5a12.5 12.5 0 0 1 0 17M12 3.5a12.5 12.5 0 0 0 0 17"/>
+      </symbol>
+      <symbol id="sf-slides" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4.5" width="17" height="12" rx="2"/>
+        <path d="M12 16.5V20M8.5 20h7M8 10.5h8"/>
+      </symbol>
+      <symbol id="sf-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8.5" cy="12" r="3.5"/>
+        <path d="M12 12h8.5M17.5 12v3M20 12v2"/>
+      </symbol>
+      <symbol id="sf-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M9 6.5h11M9 12h11M9 17.5h11"/>
+        <circle cx="4.8" cy="6.5" r="1" fill="currentColor" stroke="none"/>
+        <circle cx="4.8" cy="12" r="1" fill="currentColor" stroke="none"/>
+        <circle cx="4.8" cy="17.5" r="1" fill="currentColor" stroke="none"/>
+      </symbol>
+      <symbol id="sf-brand" viewBox="0 0 24 24" fill="none">
+        <rect x="3.5" y="8.5" width="3.6" height="9" rx="1.8" fill="currentColor"/>
+        <rect x="9.8" y="4.5" width="3.8" height="15" rx="1.9" fill="currentColor"/>
+        <rect x="16.2" y="11" width="3.6" height="6.5" rx="1.8" fill="currentColor"/>
+        <path d="M18 3.2l.85 2.45L21.3 6.5l-2.45.85L18 9.8l-.85-2.45L14.7 6.5l2.45-.85L18 3.2z" fill="currentColor"/>
+      </symbol>
+    </defs>
+  </svg>
+
   <div class="app">
-    <!-- Native macOS Titlebar / Header -->
+    <!-- Native macOS Translucent Unified Titlebar -->
     <header class="titlebar">
       <div class="tb-left">
         <div class="project-picker">
-          <select id="projectSelect" class="select-project" title="切换项目记忆空间（不同项目记忆独立隔离）"></select>
-          <button class="btn-tiny" id="btnNewProject" title="新建项目记忆空间">＋</button>
+          <svg class="sf-icon sf-picker-lead" aria-hidden="true"><use href="#sf-folder"/></svg>
+          <select id="projectSelect" class="select-project" aria-label="切换项目记忆空间" title="切换项目记忆空间（不同项目记忆独立隔离）"></select>
+          <button class="btn-icon-sm" id="btnNewProject" aria-label="新建项目记忆空间" title="新建项目记忆空间">
+            <svg class="sf-icon"><use href="#sf-plus"/></svg>
+          </button>
         </div>
-        <input type="text" id="meetingTitle" class="title-input" placeholder="输入本场会议名称…" />
+        <span class="tb-sep" aria-hidden="true"></span>
+        <input type="text" id="meetingTitle" class="title-input" aria-label="本场会议名称" placeholder="输入本场会议名称…" />
       </div>
 
       <div class="tb-center">
-        <select id="asrEngineSelect" class="select-asr" title="实时语音转文字引擎（零音频留存）">
-          <option value="mac_native">🎙️ macOS 原生转写（免费·零延迟）</option>
-          <option value="local_whisper" id="optWhisper">🔒 M5 本机 Whisper 离线转写</option>
-          <option value="gemini_audio">🎯 Gemini 音频分段转写</option>
+        <select id="asrEngineSelect" class="select-asr" aria-label="实时语音转写引擎" title="实时语音转文字引擎（零音频留存）">
+          <option value="mac_native">macOS 原生转写</option>
+          <option value="local_whisper" id="optWhisper">M5 Whisper 离线</option>
+          <option value="gemini_audio">Gemini 音频转写</option>
         </select>
-        <div class="rec-capsule">
-          <canvas id="waveCanvas" width="58" height="22" class="wave-canvas"></canvas>
-          <span class="rec-timer" id="recTimer">00:00</span>
-          <button class="btn-rec" id="btnRecord">● 开始录音</button>
+        <div class="rec-capsule" id="recCapsule">
+          <canvas id="waveCanvas" width="58" height="22" class="wave-canvas" aria-hidden="true"></canvas>
+          <span class="rec-timer" id="recTimer" aria-label="录音时长">00:00</span>
+          <button class="btn-rec" id="btnRecord" aria-label="开始或停止实时录音">
+            <span class="rec-dot" aria-hidden="true"></span>
+            <span class="rec-label">开始录音</span>
+          </button>
         </div>
       </div>
 
       <div class="tb-right">
-        <button class="btn-tb" id="btnOpenInbox" title="历史讯飞转写收件箱与每日 MCP 提炼配置">📥 讯飞/MCP</button>
-        <button class="btn-tb" id="btnOpenMemory" title="分项目本地记忆库（全局+项目+外部Antigravity目录）">🧠 记忆库</button>
-        <button class="btn-tb" id="btnOpenHistory" title="本项目的历史会议记录">📚 历史</button>
-        <button class="btn-tb" id="btnOpenSettings" title="双通道 Ultra / API / 快捷键设置">⚙️</button>
-        <button class="btn-tb" id="btnPinTop" title="窗口置顶">📌</button>
-        <button class="btn-tb btn-mini-toggle" id="btnToggleMini" title="一键切换迷你置顶浮窗 / 完整大窗">🪶 小窗</button>
+        <div class="tb-group">
+          <button class="btn-tb" id="btnOpenInbox" title="历史讯飞转写收件箱与每日 MCP 提炼配置" aria-label="讯飞收件箱与 MCP">
+            <svg class="sf-icon"><use href="#sf-tray"/></svg>
+            <span class="tb-btn-text">讯飞/MCP</span>
+          </button>
+          <button class="btn-tb" id="btnOpenMemory" title="分项目本地记忆库（全局+项目+外部 Antigravity 目录）" aria-label="本地记忆库">
+            <svg class="sf-icon"><use href="#sf-brain"/></svg>
+            <span class="tb-btn-text">记忆库</span>
+          </button>
+          <button class="btn-tb" id="btnOpenHistory" title="本项目的历史会议记录" aria-label="历史会议">
+            <svg class="sf-icon"><use href="#sf-clock"/></svg>
+            <span class="tb-btn-text">历史</span>
+          </button>
+        </div>
+        <div class="tb-group">
+          <button class="btn-tb btn-tb-icon" id="btnOpenSettings" title="偏好设置 (⌘,)" aria-label="设置">
+            <svg class="sf-icon"><use href="#sf-gear"/></svg>
+          </button>
+          <button class="btn-tb btn-tb-icon" id="btnPinTop" title="窗口置顶" aria-label="窗口置顶">
+            <svg class="sf-icon"><use href="#sf-pin"/></svg>
+          </button>
+          <button class="btn-tb btn-mini-toggle" id="btnToggleMini" title="一键切换迷你置顶浮窗 / 完整双栏大窗 (⌘⇧M)" aria-label="切换迷你浮窗">
+            <svg class="sf-icon" id="miniToggleIcon"><use href="#sf-pip"/></svg>
+            <span id="miniToggleText">小窗</span>
+          </button>
+        </div>
       </div>
     </header>
 
     <!-- First-Run Custom Memory Root Banner -->
-    <div class="first-run-bar hidden" id="firstRunBar">
-      <span>📁 本地工作记忆库根目录：<code id="firstRunPath"></code></span>
+    <div class="first-run-bar hidden" id="firstRunBar" role="status">
+      <div class="first-run-copy">
+        <svg class="sf-icon"><use href="#sf-folder"/></svg>
+        <span>本地工作记忆库根目录：<code id="firstRunPath"></code></span>
+      </div>
       <div class="first-run-actions">
-        <button class="btn-xs btn-primary-xs" id="btnPickRootNow">选择我指定的文件夹</button>
+        <button class="btn-xs btn-primary-xs" id="btnPickRootNow">选择指定文件夹</button>
         <button class="btn-xs" id="btnAcceptDefaultRoot">使用默认路径</button>
       </div>
     </div>
@@ -53,18 +207,27 @@
     <!-- Main Dual-Pane Workspace -->
     <main class="workspace">
       <!-- LEFT PANE (Hidden automatically in Mini Floating Mode) -->
-      <section class="pane pane-left" id="paneLeft">
+      <section class="pane pane-left" id="paneLeft" aria-label="会议材料与实时转写">
         <!-- Uploaded Reference Docs Strip -->
         <div class="docs-strip">
           <div class="docs-head">
-            <span class="docs-label">📄 本场参考材料 / 待解读底稿</span>
+            <span class="docs-label">
+              <svg class="sf-icon"><use href="#sf-doc"/></svg>
+              <span>参考材料 / 待解读底稿</span>
+            </span>
             <div class="docs-btns">
               <label class="checkbox-mini" title="导入的 PDF/Word/PPT/讯飞文档同时沉淀到本项目的 knowledge/ 记忆库">
                 <input type="checkbox" id="chkAddToKnowledge" checked />
-                <span>同时纳入项目记忆</span>
+                <span>纳入项目记忆</span>
               </label>
-              <button class="btn-xs" id="btnImportDocs">＋ 拖入/选择 PDF·Word·PPT</button>
-              <button class="btn-xs" id="btnPasteIflydocs">📋 粘贴讯飞文档</button>
+              <button class="btn-xs" id="btnImportDocs">
+                <svg class="sf-icon sf-xs"><use href="#sf-plus"/></svg>
+                <span>导入文件</span>
+              </button>
+              <button class="btn-xs" id="btnPasteIflydocs">
+                <svg class="sf-icon sf-xs"><use href="#sf-clipboard"/></svg>
+                <span>粘贴讯飞文档</span>
+              </button>
             </div>
           </div>
           <div class="doc-chips" id="docChips">
@@ -77,20 +240,32 @@
           <div class="pane-title">
             <span>实时转写稿</span>
             <span class="badge" id="wordCountBadge">0 字</span>
-            <span class="save-label" id="saveStatus">不保留原始录音 · 仅存文字</span>
+            <span class="save-label" id="saveStatus">零录音留存 · 仅存文字</span>
           </div>
           <div class="pane-actions">
-            <button class="btn-ghost" id="btnPolish" title="使用 Ultra 深度通道修正错别字、补全标点">✨ Ultra 精校</button>
-            <button class="btn-ghost" id="btnMarker" title="插入重点时间戳标记">⭐ 标记</button>
-            <button class="btn-ghost" id="btnNewMeeting" title="保存当前并开启新会议">＋ 新会</button>
-            <button class="btn-ghost" id="btnSaveNow" title="立即保存为本地 .md">💾 保存</button>
+            <button class="btn-ghost" id="btnPolish" title="使用 Ultra 深度通道修正错别字、补全标点">
+              <svg class="sf-icon sf-xs"><use href="#sf-sparkles"/></svg>
+              <span>精校</span>
+            </button>
+            <button class="btn-ghost" id="btnMarker" title="插入重点时间戳标记">
+              <svg class="sf-icon sf-xs"><use href="#sf-bookmark"/></svg>
+              <span>标记</span>
+            </button>
+            <button class="btn-ghost" id="btnNewMeeting" title="保存当前并开启新会议">
+              <svg class="sf-icon sf-xs"><use href="#sf-plus"/></svg>
+              <span>新会</span>
+            </button>
+            <button class="btn-ghost" id="btnSaveNow" title="立即保存为本地 .md (⌘S)">
+              <svg class="sf-icon sf-xs"><use href="#sf-save"/></svg>
+              <span>保存</span>
+            </button>
           </div>
         </div>
 
         <!-- Live Interim Speech Bar -->
         <div class="live-strip">
-          <span class="live-dot" id="liveDot"></span>
-          <span class="live-text" id="interimText">点击顶部「● 开始录音」启动免费实时转写，也可直接粘贴文字稿进行测试。</span>
+          <span class="live-dot" id="liveDot" aria-hidden="true"></span>
+          <span class="live-text" id="interimText">点击顶部「开始录音」启动实时转写，也可直接粘贴文字稿进行测试。</span>
         </div>
 
         <!-- Transcript Textarea -->
@@ -98,6 +273,7 @@
           <textarea
             id="transcriptArea"
             class="transcript-editor"
+            aria-label="会议实时转写稿"
             placeholder="实时语音转写会按时间戳自动追加到这里…&#10;&#10;你也可以随时直接编辑纠错、补充笔记，或粘贴讯飞听见转写内容。"
           ></textarea>
         </div>
@@ -106,25 +282,35 @@
         <div class="pane-foot">
           <span class="foot-path" id="meetingPathHint">projects/默认项目/meetings/</span>
           <div class="foot-btns">
-            <button class="btn-sm" id="btnGenMinutes">📝 会后纪要</button>
-            <button class="btn-sm" id="btnDistillNow">✨ 沉淀本场记忆</button>
+            <button class="btn-sm" id="btnGenMinutes">
+              <svg class="sf-icon sf-xs"><use href="#sf-list"/></svg>
+              <span>会后纪要</span>
+            </button>
+            <button class="btn-sm btn-sm-accent" id="btnDistillNow">
+              <svg class="sf-icon sf-xs"><use href="#sf-sparkles"/></svg>
+              <span>沉淀本场记忆</span>
+            </button>
           </div>
         </div>
       </section>
 
       <!-- RIGHT PANE (Always visible — transforms cleanly into Mini Floating Strip) -->
-      <section class="pane pane-right" id="paneRight">
+      <section class="pane pane-right" id="paneRight" aria-label="会中 AI 参谋">
         <!-- Pre-meeting Goal (hidden in mini mode) -->
         <div class="goal-box" id="goalBox">
-          <button class="goal-toggle" id="btnToggleGoal">
-            <span>📌 本场目标与底线</span>
+          <button class="goal-toggle" id="btnToggleGoal" aria-expanded="false">
+            <span class="goal-label">
+              <svg class="sf-icon sf-xs"><use href="#sf-target"/></svg>
+              <span>本场目标与底线</span>
+            </span>
             <span class="goal-preview" id="goalPreview">点击展开填写（会中 AI 自动携带）</span>
-            <span id="goalChevron">▾</span>
+            <svg class="sf-icon sf-chevron" id="goalChevron"><use href="#sf-chevron"/></svg>
           </button>
           <div class="goal-body hidden" id="goalBody">
             <textarea
               id="meetingGoal"
               rows="2"
+              aria-label="本场目标与底线"
               placeholder="例：今天对齐这份材料的 3 个解读方向并拍板方案；底线是不能砍掉核心数据支撑。"
             ></textarea>
           </div>
@@ -134,7 +320,8 @@
         <div class="pulse-section">
           <div class="pulse-head">
             <div class="pulse-title">
-              <span>🫀 内容节点脉搏</span>
+              <svg class="sf-icon sf-xs"><use href="#sf-pulse"/></svg>
+              <span>内容节点脉搏</span>
               <span class="badge" id="pulseCountBadge">0 节点</span>
             </div>
             <div class="pulse-controls">
@@ -142,7 +329,10 @@
                 <input type="checkbox" id="chkAutoPulse" checked />
                 <span>自动分段</span>
               </label>
-              <button class="btn-ghost-xs" id="btnForcePulse" title="立即分析当前讨论节点">🔄 刷新</button>
+              <button class="btn-ghost-xs" id="btnForcePulse" title="立即分析当前讨论节点">
+                <svg class="sf-icon sf-xs"><use href="#sf-refresh"/></svg>
+                <span>刷新</span>
+              </button>
             </div>
           </div>
           <div class="pulse-list" id="pulseList">
@@ -155,54 +345,68 @@
         <!-- Dual Core Action Buttons -->
         <div class="hero-actions">
           <button class="btn-hero btn-rescue" id="btnRescue">
-            <span class="hero-icon">🆘</span>
+            <span class="hero-icon-badge hero-icon-rescue" aria-hidden="true">
+              <svg class="sf-icon"><use href="#sf-lifebuoy"/></svg>
+            </span>
             <span class="hero-copy">
-              <strong>救场</strong>
-              <small>AI 猜困境 · 多选破局</small>
+              <strong>会中救场</strong>
+              <small>推测困境 · 多选破局</small>
             </span>
           </button>
           <button class="btn-hero btn-outline" id="btnOpenOutlineStudio">
-            <span class="hero-icon">✍️</span>
+            <span class="hero-icon-badge hero-icon-outline" aria-hidden="true">
+              <svg class="sf-icon"><use href="#sf-pen"/></svg>
+            </span>
             <span class="hero-copy">
               <strong>提炼意图 / 出材料</strong>
-              <small>HTML · 讯飞文档 · PPT</small>
+              <small>讯飞文档 · HTML · PPT</small>
             </span>
           </button>
         </div>
 
         <!-- Inline Rescue Multi-Select Confirmation Card (Step 1 -> Step 2) -->
-        <div class="rescue-card hidden" id="rescueCard">
+        <div class="rescue-card hidden" id="rescueCard" role="region" aria-label="AI 救场推测">
           <div class="rescue-card-head">
-            <span>🤖 AI 推测当前困境</span>
-            <button class="btn-close-xs" id="btnCloseRescueCard">✕</button>
+            <span class="rescue-head-title">
+              <svg class="sf-icon sf-xs"><use href="#sf-lifebuoy"/></svg>
+              <span>AI 推测当前困境</span>
+            </span>
+            <button class="btn-close-xs" id="btnCloseRescueCard" aria-label="关闭救场卡片">
+              <svg class="sf-icon sf-xs"><use href="#sf-close"/></svg>
+            </button>
           </div>
           <div class="rescue-diagnosis" id="rescueDiagnosis">正在结合本地记忆分析当前语境…</div>
           <div class="rescue-options" id="rescueOptions"></div>
           <div class="rescue-footer">
-            <input type="text" id="rescueExtraInput" class="input-sm" placeholder="可选：补充一句你的想法或指定追问对象…" />
-            <button class="btn-confirm-rescue" id="btnConfirmRescue">✅ 确认生成</button>
+            <input type="text" id="rescueExtraInput" class="input-sm" placeholder="可选：补充一句想法或指定追问对象…" />
+            <button class="btn-confirm-rescue" id="btnConfirmRescue">确认生成</button>
           </div>
         </div>
 
         <!-- Streaming Copilot Output Feed -->
-        <div class="chat-feed" id="chatFeed">
+        <div class="chat-feed" id="chatFeed" aria-live="polite">
           <div class="empty-chat" id="emptyChat">
+            <div class="empty-chat-emblem" aria-hidden="true">
+              <svg class="sf-icon"><use href="#sf-brand"/></svg>
+            </div>
             <div class="empty-chat-title">会中军师已待命</div>
-            <p>讨论没方向时点 <strong>「🆘 救场」</strong>，勾选 1 个或多个推测方向即可秒拿破局原话；</p>
-            <p>聊完写作方向后点 <strong>「✍️ 提炼意图 / 出材料」</strong>，结合四层记忆出大纲并一键生成或移交 Antigravity。</p>
+            <p>讨论陷入僵局时点击 <strong>会中救场</strong>，多选方向即可获得可直接说出口的破局原话；</p>
+            <p>对齐写作方向后点击 <strong>提炼意图 / 出材料</strong>，联动四层记忆生成大纲或移交 Antigravity。</p>
           </div>
         </div>
 
         <!-- Free Composer -->
         <div class="composer">
           <div class="composer-meta">
-            <button class="model-pill" id="activeModelPill" title="点击配置快/深双通道模型">🚀 Ultra 双通道</button>
+            <button class="model-pill" id="activeModelPill" title="点击配置快/深双通道模型">Ultra 双通道</button>
             <button class="btn-link-xs" id="btnClearChat">清空回答</button>
           </div>
           <div class="composer-row">
-            <textarea id="questionInput" rows="2" placeholder="也可以直接输入问题（Enter 发送，Shift+Enter 换行）…"></textarea>
-            <button class="btn-send" id="btnSend">发送</button>
-            <button class="btn-stop hidden" id="btnStop">停止</button>
+            <textarea id="questionInput" rows="2" aria-label="向会中军师提问" placeholder="直接输入问题（Enter 发送，Shift+Enter 换行）…"></textarea>
+            <button class="btn-send" id="btnSend" aria-label="发送问题" title="发送 (Enter)">
+              <svg class="sf-icon"><use href="#sf-arrow-up"/></svg>
+            </button>
+            <button class="btn-stop hidden" id="btnStop" aria-label="停止生成">停止</button>
           </div>
         </div>
       </section>
@@ -210,21 +414,35 @@
   </div>
 
   <!-- ==================== MODAL: Writing Intent & Outline Studio ==================== -->
-  <div class="modal-backdrop hidden" id="modalOutline">
+  <div class="modal-backdrop hidden" id="modalOutline" role="dialog" aria-modal="true" aria-labelledby="modalOutlineTitle">
     <div class="modal modal-xl">
       <div class="modal-head">
-        <h2>✍️ 提炼写作意图 · 四层记忆联动出稿工作台</h2>
-        <button class="btn-close" data-close="modalOutline">✕</button>
+        <h2 id="modalOutlineTitle">
+          <svg class="sf-icon"><use href="#sf-pen"/></svg>
+          <span>提炼写作意图 · 四层记忆联动工作台</span>
+        </h2>
+        <button class="btn-close" data-close="modalOutline" aria-label="关闭">
+          <svg class="sf-icon"><use href="#sf-close"/></svg>
+        </button>
       </div>
       <div class="modal-body outline-studio-body">
         <!-- Step 0: Select Topic Nodes & Format -->
         <div class="studio-section">
           <div class="studio-row-between">
-            <label class="field-label m0">1. 选择要纳入本次写作的讨论范围（可勾选特定内容节点过滤闲聊）</label>
-            <div class="format-pills" id="formatPills">
-              <button type="button" class="fmt-pill active" data-format="iflydocs">📄 讯飞文档格式</button>
-              <button type="button" class="fmt-pill" data-format="html">🌐 HTML 网页稿</button>
-              <button type="button" class="fmt-pill" data-format="pptx">📊 PPT (.pptx)</button>
+            <label class="field-label m0">1. 选择纳入写作的讨论范围（勾选内容节点过滤闲聊）</label>
+            <div class="format-pills" id="formatPills" role="radiogroup" aria-label="输出格式">
+              <button type="button" class="fmt-pill active" data-format="iflydocs">
+                <svg class="sf-icon sf-xs"><use href="#sf-doc"/></svg>
+                <span>讯飞文档</span>
+              </button>
+              <button type="button" class="fmt-pill" data-format="html">
+                <svg class="sf-icon sf-xs"><use href="#sf-globe"/></svg>
+                <span>HTML 网页稿</span>
+              </button>
+              <button type="button" class="fmt-pill" data-format="pptx">
+                <svg class="sf-icon sf-xs"><use href="#sf-slides"/></svg>
+                <span>PPT (.pptx)</span>
+              </button>
             </div>
           </div>
           <div class="topic-selector" id="outlineTopicCheckboxes"></div>
@@ -233,9 +451,9 @@
               type="text"
               id="outlineExtraHint"
               class="input-ctrl"
-              placeholder="可选补充要求（如：写给分管VP看、控制在8页PPT内、重点突出成本收益对比）…"
+              placeholder="可选补充要求（如：写给分管 VP 看、控制在 8 页 PPT 内、重点突出成本收益对比）…"
             />
-            <button class="btn-primary" id="btnGenerateOutline">🧠 结合四层记忆生成意图单</button>
+            <button class="btn-primary" id="btnGenerateOutline">联动四层记忆生成意图单</button>
           </div>
         </div>
 
@@ -246,25 +464,30 @@
           <label class="field-label" for="outlineTitle">文稿标题</label>
           <input type="text" id="outlineTitle" class="input-ctrl" />
 
-          <label class="field-label" for="outlineCoreIntent">🎯 核心主旨与材料解读立场（可直接修改）</label>
+          <label class="field-label" for="outlineCoreIntent">核心主旨与材料解读立场（可直接修改）</label>
           <textarea id="outlineCoreIntent" rows="3"></textarea>
 
           <div class="studio-row-between mt-8">
-            <label class="field-label m0">🧭 结构大纲与写作方向（勾选保留、可直接编辑文字或新增条目）</label>
-            <button class="btn-xs" id="btnAddOutlineItem">＋ 新增一条</button>
+            <label class="field-label m0">结构大纲与写作方向（勾选保留、可直接编辑或新增）</label>
+            <button class="btn-xs" id="btnAddOutlineItem">
+              <svg class="sf-icon sf-xs"><use href="#sf-plus"/></svg>
+              <span>新增条目</span>
+            </button>
           </div>
           <div class="outline-items-list" id="outlineItemsList"></div>
 
-          <label class="field-label" for="outlineExclusions">🚫 排除雷区与约束要求</label>
+          <label class="field-label" for="outlineExclusions">排除雷区与约束要求</label>
           <textarea id="outlineExclusions" rows="2"></textarea>
 
           <!-- Step 2: Dual Delivery Actions -->
           <div class="delivery-bar">
             <button class="btn-delivery btn-instant" id="btnInstantDraft">
-              ⚡ 现场立刻出初稿（30 秒速出）
+              <svg class="sf-icon"><use href="#sf-bolt"/></svg>
+              <span>现场立刻出初稿（30 秒速出）</span>
             </button>
             <button class="btn-delivery btn-handoff" id="btnHandoffAntigravity">
-              🚀 打包移交 Antigravity 精做终稿（带全部记忆指针）
+              <svg class="sf-icon"><use href="#sf-send-pkg"/></svg>
+              <span>打包移交 Antigravity 精做终稿</span>
             </button>
           </div>
         </div>
@@ -283,38 +506,46 @@
   </div>
 
   <!-- ==================== MODAL: Memory Vault & Project Space ==================== -->
-  <div class="modal-backdrop hidden" id="modalMemory">
+  <div class="modal-backdrop hidden" id="modalMemory" role="dialog" aria-modal="true" aria-labelledby="modalMemoryTitle">
     <div class="modal modal-lg">
       <div class="modal-head">
-        <h2>🧠 分项目本地 Markdown 记忆库</h2>
-        <button class="btn-close" data-close="modalMemory">✕</button>
+        <h2 id="modalMemoryTitle">
+          <svg class="sf-icon"><use href="#sf-brain"/></svg>
+          <span>分项目本地 Markdown 记忆库</span>
+        </h2>
+        <button class="btn-close" data-close="modalMemory" aria-label="关闭">
+          <svg class="sf-icon"><use href="#sf-close"/></svg>
+        </button>
       </div>
       <div class="modal-body">
         <div class="vault-path-bar">
           <span>当前项目：<strong id="memProjectName"></strong></span>
-          <button class="btn-xs" id="btnRevealVault">📂 在 Finder 中打开</button>
+          <button class="btn-xs" id="btnRevealVault">
+            <svg class="sf-icon sf-xs"><use href="#sf-folder"/></svg>
+            <span>在 Finder 中打开</span>
+          </button>
         </div>
 
-        <label class="field-label" for="memExternalDir">🔗 挂载外部 Antigravity 项目/记忆目录（出大纲与移交时自动联动）</label>
+        <label class="field-label" for="memExternalDir">挂载外部 Antigravity 项目或记忆目录（出大纲与移交时自动联动）</label>
         <div class="row-input-btn">
-          <input type="text" id="memExternalDir" class="input-ctrl" placeholder="留空或点击右侧选择你电脑上已有的 Antigravity 项目文件夹" />
+          <input type="text" id="memExternalDir" class="input-ctrl" placeholder="留空或选择本机已有的 Antigravity 项目文件夹" />
           <button class="btn-secondary" id="btnPickExternalDir">选择目录</button>
         </div>
 
-        <label class="field-label" for="memProjectContext">1. 本项目背景与关键人画像 (projects/&lt;项目&gt;/context.md)</label>
+        <label class="field-label" for="memProjectContext">1. 本项目背景与关键人画像 <code>projects/&lt;项目&gt;/context.md</code></label>
         <textarea id="memProjectContext" rows="4"></textarea>
 
-        <label class="field-label" for="memProjectMemory">2. 本项目常青记忆与避坑红线 (projects/&lt;项目&gt;/memory.md)</label>
+        <label class="field-label" for="memProjectMemory">2. 本项目常青记忆与避坑红线 <code>projects/&lt;项目&gt;/memory.md</code></label>
         <textarea id="memProjectMemory" rows="6"></textarea>
 
-        <label class="field-label" for="memGlobalProfile">3. 全局人设与写作风格（跨项目共享 global/profile.md）</label>
+        <label class="field-label" for="memGlobalProfile">3. 全局人设与写作风格（跨项目共享 <code>global/profile.md</code>）</label>
         <textarea id="memGlobalProfile" rows="4"></textarea>
 
-        <label class="field-label" for="memSystemPrompt">4. 救场极简输出规则 (global/system_prompt.md)</label>
+        <label class="field-label" for="memSystemPrompt">4. 救场极简输出规则 <code>global/system_prompt.md</code></label>
         <textarea id="memSystemPrompt" rows="4"></textarea>
 
         <div class="knowledge-list-wrap">
-          <div class="field-label">📚 本项目已纳入记忆库的知识文档 (knowledge/)</div>
+          <div class="field-label">本项目已纳入记忆库的知识文档 <code>knowledge/</code></div>
           <div id="knowledgeFilesList" class="mini-file-list">暂无</div>
         </div>
       </div>
@@ -326,30 +557,35 @@
   </div>
 
   <!-- ==================== MODAL: Inbox & Daily MCP Distillation ==================== -->
-  <div class="modal-backdrop hidden" id="modalInbox">
+  <div class="modal-backdrop hidden" id="modalInbox" role="dialog" aria-modal="true" aria-labelledby="modalInboxTitle">
     <div class="modal modal-lg">
       <div class="modal-head">
-        <h2>📥 历史讯飞转写收件箱 & 每日 MCP 记忆提炼</h2>
-        <button class="btn-close" data-close="modalInbox">✕</button>
+        <h2 id="modalInboxTitle">
+          <svg class="sf-icon"><use href="#sf-tray"/></svg>
+          <span>历史讯飞转写收件箱与每日 MCP 提炼</span>
+        </h2>
+        <button class="btn-close" data-close="modalInbox" aria-label="关闭">
+          <svg class="sf-icon"><use href="#sf-close"/></svg>
+        </button>
       </div>
       <div class="modal-body">
         <div class="mcp-card">
-          <h3>1. 批量导入历史讯飞转写 / 外部文档（自动打上 <code>distilled: false</code> 标记）</h3>
-          <p class="card-desc">把你以前积攒的讯飞听见转写（.docx / .txt / .pdf / .srt）或零散工作文档导入收件箱，晚上大模型通过 MCP 跑每日提炼时会自动归类并入常青记忆库，绝不重不漏。</p>
+          <h3>1. 批量导入历史讯飞转写 / 外部文档（自动标记 <code>distilled: false</code>）</h3>
+          <p class="card-desc">将历史积累的讯飞听见转写（.docx / .txt / .pdf / .srt）或工作文档导入收件箱，大模型通过 MCP 执行每日提炼时自动归类并入常青记忆库。</p>
           <div class="btn-row-inline">
-            <button class="btn-primary" id="btnImportToInbox">📂 批量导入历史讯飞转写文件</button>
+            <button class="btn-primary" id="btnImportToInbox">批量导入历史转写文件</button>
             <button class="btn-secondary" id="btnOpenInboxFolder">在 Finder 打开 inbox/</button>
           </div>
           <div id="inboxList" class="mini-file-list mt-8"></div>
         </div>
 
         <div class="mcp-card">
-          <h3>2. 接入你的本地 MCP Server（Antigravity / Claude 即插即用）</h3>
-          <p class="card-desc">把下方配置复制到 Antigravity 的 <code>mcp_config.json</code> 中，你的大模型就能直接调用 <code>list_undistilled_work</code> / <code>read_project_memory</code> / <code>commit_daily_distillation</code> / <code>search_memory</code> 等 5 个工具完成每日工作提炼。</p>
+          <h3>2. 接入本地 MCP Server（Antigravity / Claude 即插即用）</h3>
+          <p class="card-desc">复制下方配置到 Antigravity 的 <code>mcp_config.json</code>，即可直接调用 <code>list_undistilled_work</code> / <code>read_project_memory</code> / <code>commit_daily_distillation</code> / <code>search_memory</code> 等 5 个工具。</p>
           <pre class="code-box" id="mcpSnippetBox"></pre>
           <div class="btn-row-inline mt-8">
-            <button class="btn-primary" id="btnCopyMcpJson">📋 复制 MCP 配置 JSON</button>
-            <button class="btn-secondary" id="btnCopyDailyPrompt">📋 复制每日提炼指令模板</button>
+            <button class="btn-primary" id="btnCopyMcpJson">复制 MCP 配置 JSON</button>
+            <button class="btn-secondary" id="btnCopyDailyPrompt">复制每日提炼指令模板</button>
           </div>
         </div>
       </div>
@@ -360,72 +596,86 @@
   </div>
 
   <!-- ==================== MODAL: Settings ==================== -->
-  <div class="modal-backdrop hidden" id="modalSettings">
+  <div class="modal-backdrop hidden" id="modalSettings" role="dialog" aria-modal="true" aria-labelledby="modalSettingsTitle">
     <div class="modal modal-lg">
       <div class="modal-head">
-        <h2>⚙️ 双通道模型、目录与快捷键设置</h2>
-        <button class="btn-close" data-close="modalSettings">✕</button>
+        <h2 id="modalSettingsTitle">
+          <svg class="sf-icon"><use href="#sf-gear"/></svg>
+          <span>偏好设置</span>
+        </h2>
+        <button class="btn-close" data-close="modalSettings" aria-label="关闭">
+          <svg class="sf-icon"><use href="#sf-close"/></svg>
+        </button>
       </div>
       <div class="modal-body">
         <div class="settings-grid">
           <div class="settings-card">
-            <h3>⚡ 快思考通道（脉搏分段 & 救场初筛）</h3>
-            <label class="field-label">提供方</label>
+            <h3>
+              <svg class="sf-icon sf-xs"><use href="#sf-bolt"/></svg>
+              <span>快思考通道（脉搏分段 & 救场初筛）</span>
+            </h3>
+            <label class="field-label" for="fastProvider">提供方</label>
             <select id="fastProvider" class="input-ctrl">
-              <option value="agy_ultra">🚀 Antigravity Ultra (agy CLI·免Key)</option>
+              <option value="agy_ultra">Antigravity Ultra (agy CLI · 免 Key)</option>
               <option value="gemini">Google Gemini API</option>
               <option value="deepseek">DeepSeek API</option>
               <option value="claude">Anthropic Claude API</option>
               <option value="local">本机 Ollama</option>
             </select>
-            <label class="field-label">指定模型（Ultra 可留空自动默认）</label>
+            <label class="field-label" for="fastModel">指定模型（Ultra 可留空自动默认）</label>
             <input type="text" id="fastModel" class="input-ctrl" placeholder="例如 gemini-helium 或留空" />
-            <label class="field-label">Ultra 推理档位</label>
+            <label class="field-label" for="fastEffort">Ultra 推理档位</label>
             <select id="fastEffort" class="input-ctrl">
               <option value="low">low（极速 1~2 秒）</option>
               <option value="medium">medium</option>
               <option value="high">high</option>
             </select>
-            <button class="btn-xs mt-8" id="btnTestFast">🧪 测试快通道</button>
+            <button class="btn-xs mt-8" id="btnTestFast">测试快通道连接</button>
           </div>
 
           <div class="settings-card">
-            <h3>🧠 深思考通道（救场原话 & 出大纲/出稿）</h3>
-            <label class="field-label">提供方</label>
+            <h3>
+              <svg class="sf-icon sf-xs"><use href="#sf-brain"/></svg>
+              <span>深思考通道（救场原话 & 出大纲/出稿）</span>
+            </h3>
+            <label class="field-label" for="deepProvider">提供方</label>
             <select id="deepProvider" class="input-ctrl">
-              <option value="agy_ultra">🚀 Antigravity Ultra (agy CLI·免Key)</option>
+              <option value="agy_ultra">Antigravity Ultra (agy CLI · 免 Key)</option>
               <option value="claude">Anthropic Claude API</option>
               <option value="gemini">Google Gemini API</option>
               <option value="deepseek">DeepSeek API</option>
               <option value="local">本机 Ollama</option>
             </select>
-            <label class="field-label">指定模型（Ultra 可留空自动默认）</label>
+            <label class="field-label" for="deepModel">指定模型（Ultra 可留空自动默认）</label>
             <input type="text" id="deepModel" class="input-ctrl" placeholder="例如 gemini-neon 或留空" />
-            <label class="field-label">Ultra 推理档位</label>
+            <label class="field-label" for="deepEffort">Ultra 推理档位</label>
             <select id="deepEffort" class="input-ctrl">
               <option value="low">low</option>
               <option value="medium">medium（推荐平衡）</option>
               <option value="high">high（深度推理）</option>
             </select>
-            <button class="btn-xs mt-8" id="btnTestDeep">🧪 测试深通道</button>
+            <button class="btn-xs mt-8" id="btnTestDeep">测试深通道连接</button>
           </div>
         </div>
 
         <div class="test-box hidden" id="settingsTestBox"></div>
 
         <details class="api-details">
-          <summary>🔑 备用 API Key 与本机 Ollama 配置（仅当你不用 Ultra CLI 时才需填写）</summary>
+          <summary>
+            <svg class="sf-icon sf-xs"><use href="#sf-key"/></svg>
+            <span>备用 API Key 与本机 Ollama 配置（仅在不使用 Ultra CLI 时填写）</span>
+          </summary>
           <div class="api-grid">
             <div>
-              <label class="field-label">Gemini API Key（兼用于 Gemini 音频转写）</label>
+              <label class="field-label" for="keyGemini">Gemini API Key（兼用于音频转写）</label>
               <input type="password" id="keyGemini" class="input-ctrl" placeholder="AIza..." />
             </div>
             <div>
-              <label class="field-label">Claude API Key</label>
+              <label class="field-label" for="keyClaude">Claude API Key</label>
               <input type="password" id="keyClaude" class="input-ctrl" placeholder="sk-ant-..." />
             </div>
             <div>
-              <label class="field-label">DeepSeek API Key</label>
+              <label class="field-label" for="keyDeepSeek">DeepSeek API Key</label>
               <input type="password" id="keyDeepSeek" class="input-ctrl" placeholder="sk-..." />
             </div>
             <div>
@@ -440,7 +690,7 @@
 
         <hr class="divider" />
 
-        <label class="field-label">📁 本地工作记忆库总目录</label>
+        <label class="field-label" for="cfgDataRoot">本地工作记忆库总目录</label>
         <div class="row-input-btn">
           <input type="text" id="cfgDataRoot" class="input-ctrl" readonly />
           <button class="btn-secondary" id="btnChangeDataRoot">更改目录</button>
@@ -448,28 +698,33 @@
 
         <div class="settings-grid mt-8">
           <div>
-            <label class="field-label" for="cfgShortcut">⌨️ 全局隐身/唤出快捷键（Mac 中 Alt = Option）</label>
+            <label class="field-label" for="cfgShortcut">全局隐身/唤出快捷键（Mac 中 Alt = Option）</label>
             <input type="text" id="cfgShortcut" class="input-ctrl" value="Alt+Shift+M" />
           </div>
           <div>
-            <label class="field-label" for="cfgPulseChars">🫀 触发语义分段检测的最少新增字数</label>
+            <label class="field-label" for="cfgPulseChars">触发语义分段检测的最少新增字数</label>
             <input type="number" id="cfgPulseChars" class="input-ctrl" min="120" max="1000" value="260" />
           </div>
         </div>
       </div>
       <div class="modal-foot">
         <button class="btn-secondary" data-close="modalSettings">取消</button>
-        <button class="btn-primary" id="btnSaveSettings">保存全部设置</button>
+        <button class="btn-primary" id="btnSaveSettings">保存设置</button>
       </div>
     </div>
   </div>
 
   <!-- ==================== MODAL: Meeting History ==================== -->
-  <div class="modal-backdrop hidden" id="modalHistory">
+  <div class="modal-backdrop hidden" id="modalHistory" role="dialog" aria-modal="true" aria-labelledby="modalHistoryTitle">
     <div class="modal">
       <div class="modal-head">
-        <h2>📚 本项目历史会议记录</h2>
-        <button class="btn-close" data-close="modalHistory">✕</button>
+        <h2 id="modalHistoryTitle">
+          <svg class="sf-icon"><use href="#sf-clock"/></svg>
+          <span>本项目历史会议记录</span>
+        </h2>
+        <button class="btn-close" data-close="modalHistory" aria-label="关闭">
+          <svg class="sf-icon"><use href="#sf-close"/></svg>
+        </button>
       </div>
       <div class="modal-body">
         <div id="historyList" class="mini-file-list">加载中…</div>
@@ -481,17 +736,19 @@
   </div>
 
   <!-- ==================== MODAL: New Project / Paste iFlydocs ==================== -->
-  <div class="modal-backdrop hidden" id="modalPromptBox">
+  <div class="modal-backdrop hidden" id="modalPromptBox" role="dialog" aria-modal="true" aria-labelledby="promptBoxTitle">
     <div class="modal">
       <div class="modal-head">
         <h2 id="promptBoxTitle">操作</h2>
-        <button class="btn-close" data-close="modalPromptBox">✕</button>
+        <button class="btn-close" data-close="modalPromptBox" aria-label="关闭">
+          <svg class="sf-icon"><use href="#sf-close"/></svg>
+        </button>
       </div>
       <div class="modal-body">
-        <label class="field-label" id="promptBoxLabel1">名称</label>
+        <label class="field-label" id="promptBoxLabel1" for="promptBoxInput1">名称</label>
         <input type="text" id="promptBoxInput1" class="input-ctrl" />
         <div id="promptBoxAreaWrap" class="hidden">
-          <label class="field-label" id="promptBoxLabel2">正文内容</label>
+          <label class="field-label" id="promptBoxLabel2" for="promptBoxTextarea">正文内容</label>
           <textarea id="promptBoxTextarea" rows="8" placeholder="直接粘贴讯飞文档正文或参考内容…"></textarea>
         </div>
       </div>
@@ -502,7 +759,7 @@
     </div>
   </div>
 
-  <div class="toast hidden" id="toast"></div>
+  <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
   <script src="./app.js"></script>
 </body>
 </html>

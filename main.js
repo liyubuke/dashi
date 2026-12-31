@@ -14,6 +14,7 @@ const {
   Tray,
   Menu,
   nativeImage,
+  nativeTheme,
   screen,
 } = require('electron');
 
@@ -32,6 +33,10 @@ let isRecordingActive = false;
 let nativeSpeechProc = null;
 const activeStreams = new Map();
 
+function getWindowBgColor() {
+  return nativeTheme.shouldUseDarkColors ? '#161618' : '#f5f5f7';
+}
+
 function getNativeAsrDir() {
   if (app.isPackaged) {
     return path.join(process.resourcesPath, 'native-asr');
@@ -42,21 +47,34 @@ function getNativeAsrDir() {
 function createWindow() {
   storage.initVault();
 
+  const appIconPath = path.join(__dirname, 'assets', 'icon.png');
+  if (process.platform === 'darwin' && app.dock && fs.existsSync(appIconPath)) {
+    try {
+      app.dock.setIcon(appIconPath);
+    } catch {}
+  }
+
   mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 780,
-    minWidth: 340,
+    width: 1220,
+    height: 790,
+    minWidth: 360,
     minHeight: 460,
     title: '会中军师',
+    icon: appIconPath,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-    trafficLightPosition: { x: 14, y: 14 },
-    backgroundColor: '#f6f8fb',
+    trafficLightPosition: { x: 16, y: 18 },
+    backgroundColor: getWindowBgColor(),
+    show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
     },
+  });
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show();
   });
 
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
@@ -73,11 +91,17 @@ function createWindow() {
   });
 }
 
+nativeTheme.on('updated', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.setBackgroundColor(getWindowBgColor());
+  }
+});
+
 function createTray() {
   const iconPath = path.join(__dirname, 'assets', 'trayTemplate.png');
-  let icon = nativeImage.createFromPath(iconPath);
-  if (!icon.isEmpty()) {
-    icon = icon.resize({ width: 18, height: 18 });
+  const icon = nativeImage.createFromPath(iconPath);
+  if (!icon.isEmpty() && process.platform === 'darwin') {
+    icon.setTemplateImage(true);
   }
   tray = new Tray(icon);
   tray.setToolTip('会中军师 · Mac 会中实时参谋');
@@ -93,20 +117,20 @@ function refreshTrayMenu() {
   const cfg = storage.loadConfig();
   const menu = Menu.buildFromTemplate([
     {
-      label: isRecordingActive ? '🔴 正在实时录音转写中…' : '🎙️ 会中军师待命中',
+      label: isRecordingActive ? '● 正在实时录音转写' : '会中军师 · 待命中',
       enabled: false,
     },
     { type: 'separator' },
     {
-      label: `显示 / 隐藏窗口 (${cfg.shortcut || 'Alt+Shift+M'})`,
+      label: `显示或隐藏窗口 (${cfg.shortcut || 'Alt+Shift+M'})`,
       click: () => toggleWindowVisibility(),
     },
     {
-      label: isMiniMode ? '🖥️ 切换回完整大窗' : '🪶 切换迷你置顶浮窗',
+      label: isMiniMode ? '切换回完整双栏窗口' : '切换迷你置顶浮窗',
       click: () => setMiniMode(!isMiniMode),
     },
     {
-      label: '📂 在 Finder 中打开本地记忆库',
+      label: '在 Finder 中打开本地记忆库',
       click: () => shell.openPath(storage.getDataRoot()),
     },
     { type: 'separator' },
@@ -148,8 +172,11 @@ function setMiniMode(enableMini) {
     const display = screen.getDisplayMatching(savedFullBounds);
     const workArea = display.workArea;
     const miniW = 380;
-    const miniH = Math.min(620, workArea.height - 40);
+    const miniH = Math.min(640, workArea.height - 40);
     mainWindow.setAlwaysOnTop(true, 'floating');
+    if (process.platform === 'darwin' && typeof mainWindow.setWindowButtonPosition === 'function') {
+      mainWindow.setWindowButtonPosition({ x: 14, y: 15 });
+    }
     mainWindow.setBounds(
       {
         x: Math.round(workArea.x + workArea.width - miniW - 18),
@@ -162,6 +189,9 @@ function setMiniMode(enableMini) {
   } else {
     isMiniMode = false;
     mainWindow.setAlwaysOnTop(false);
+    if (process.platform === 'darwin' && typeof mainWindow.setWindowButtonPosition === 'function') {
+      mainWindow.setWindowButtonPosition({ x: 16, y: 18 });
+    }
     mainWindow.setBounds(savedFullBounds, true);
   }
 
