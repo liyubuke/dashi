@@ -141,9 +141,11 @@ function bindIpcEvents() {
 
   api.onAsrEvent((evt) => {
     if (!evt || !isRecording) return;
-    if (evt.type === 'status') {
+    if (evt.type === 'level') {
+      drawWaveFromLevel(Number(evt.rms || 0));
+    } else if (evt.type === 'status') {
       if (evt.message === 'ready') {
-        $('interimText').textContent = '🎙️ macOS 原生语音识别已就绪，正在实时监听…';
+        $('interimText').textContent = '🎙️ macOS 原生语音识别已就绪，请开始说话（停顿 2 秒自动成句上屏）…';
       }
     } else if (evt.type === 'partial' && evt.text) {
       $('interimText').textContent = `正在说：${evt.text}`;
@@ -469,13 +471,16 @@ async function toggleRecording() {
 async function startRecording() {
   const engine = $('asrEngineSelect').value;
 
-  try {
-    audioStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
-  } catch (err) {
-    showToast(`麦克风权限获取失败：${err.message}`);
-    return;
+  // In mac_native mode, mac_speech.swift owns the mic exclusively (avoids dual-capture contention)
+  if (engine !== 'mac_native') {
+    try {
+      audioStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch (err) {
+      showToast(`麦克风权限获取失败：${err.message}`);
+      return;
+    }
   }
 
   isRecording = true;
@@ -483,7 +488,9 @@ async function startRecording() {
   $('btnRecord').classList.add('recording');
   $('liveDot').classList.add('active');
   api.setRecordingIndicator(true);
-  startWaveVisualizer(audioStream);
+  if (audioStream) {
+    startWaveVisualizer(audioStream);
+  }
 
   recTimerHandle = setInterval(() => {
     recSeconds++;
@@ -1532,6 +1539,23 @@ function drawIdleWave() {
   const w = (canvas.width - gap * (bars - 1)) / bars;
   ctx.fillStyle = '#cbd5e1';
   for (let i = 0; i < bars; i++) ctx.fillRect(i * (w + gap), (canvas.height - 4) / 2, w, 4);
+}
+
+const waveHistory = new Array(10).fill(0.08);
+function drawWaveFromLevel(rms) {
+  const canvas = $('waveCanvas');
+  const ctx = canvas.getContext('2d');
+  waveHistory.shift();
+  waveHistory.push(Math.max(0.08, Math.min(1, rms)));
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const bars = waveHistory.length;
+  const gap = 2.5;
+  const w = (canvas.width - gap * (bars - 1)) / bars;
+  ctx.fillStyle = '#2563eb';
+  for (let i = 0; i < bars; i++) {
+    const h = Math.max(3, waveHistory[i] * (canvas.height - 4));
+    ctx.fillRect(i * (w + gap), (canvas.height - h) / 2, w, h);
+  }
 }
 
 function formatNowTime() {
