@@ -146,6 +146,8 @@ function bindIpcEvents() {
     } else if (evt.type === 'status') {
       if (evt.message === 'ready') {
         $('interimText').textContent = '🎙️ macOS 原生语音识别已就绪，请开始说话（停顿 2 秒自动成句上屏）…';
+      } else if (evt.message) {
+        $('interimText').textContent = `🎙️ ${evt.message}`;
       }
     } else if (evt.type === 'partial' && evt.text) {
       $('interimText').textContent = `正在说：${evt.text}`;

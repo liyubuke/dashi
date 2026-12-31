@@ -2,13 +2,12 @@ import Foundation
 import AVFoundation
 import Speech
 
-// mac_speech.swift - Rock-solid continuous macOS Speech.framework recognizer (zh-CN)
-// Features:
-// - Strict sessionId guard on DispatchQueue.main (zero race conditions / zero duplicate commits)
-// - Thread-safe NSLock around active recognitionRequest for CoreAudio render thread
-// - 2.2s natural pause auto-commit so sentences flow live into the transcript like iFlyrec
-// - 45s safety rollover (Apple per-task limit is ~60s)
-// - Emits live RMS audio level so the Electron UI doesn't need to double-open the microphone
+// mac_speech.swift - Continuous macOS Speech.framework recognizer (zh-CN)
+// Key design:
+// - NEVER cancels/restarts recognitionTask on short 2s pauses (avoids macOS Speech daemon stall).
+// - Keeps ONE recognitionTask alive for up to 50s and commits new sentences incrementally by delta.
+// - Smoothly finishes & rolls over at 50s with fresh SFSpeechRecognizer + 0.45s gap.
+// - Surfaces any Speech status/errors clearly to the UI instead of swallowing them silently.
 
 func emit(_ dict: [String: Any]) {
     if let data = try? JSONSerialization.data(withJSONObject: dict, options: []),
@@ -31,10 +30,12 @@ final class ContinuousSpeechRunner {
     private var pauseTimer: Timer?
 
     private var currentSessionId: Int = 0
-    private var latestText: String = ""
+    private var latestFullText: String = ""
+    private var committedCharCount: Int = 0
     private var lastCommittedText: String = ""
     private var lastCommittedAt: TimeInterval = 0
     private var lastLevelEmitAt: TimeInterval = 0
+    private var consecutiveErrors: Int = 0
     private var isStopping = false
     private var isTapInstalled = false
 
@@ -68,23 +69,20 @@ final class ContinuousSpeechRunner {
 
     private func startAudioAndRecognition() {
         guard let recognizer = speechRecognizer, recognizer.isAvailable else {
-            emit(["type": "error", "message": "macOS 语音识别器暂不可用（\(localeId)），请检查「系统设置 → 键盘 → 听写」是否已启用，或切换本机 mlx-whisper。"])
+            emit(["type": "error", "message": "macOS 语音识别器暂不可用（\(localeId)），请检查「系统设置 → 键盘 → 听写」或切换 M5 本机 Whisper。"])
             exit(3)
         }
 
         let inputNode = audioEngine.inputNode
         if !isTapInstalled {
-            // Passing format: nil lets CoreAudio use the native hardware format safely
             inputNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
                 guard let self = self else { return }
 
-                // Feed audio buffer safely to the current recognition request
                 self.reqLock.lock()
                 let req = self.activeRequest
                 self.reqLock.unlock()
                 req?.append(buffer)
 
-                // Throttled RMS level emission (~12 fps) for UI waveform
                 let now = Date().timeIntervalSince1970
                 if now - self.lastLevelEmitAt >= 0.08 {
                     self.lastLevelEmitAt = now
@@ -96,7 +94,7 @@ final class ContinuousSpeechRunner {
                                 let s = channelData[i]
                                 sum += s * s
                             }
-                            let rms = min(1.0, sqrt(sum / Float(count)) * 5.5)
+                            let rms = min(1.0, sqrt(sum / Float(count)) * 8.0)
                             emit(["type": "level", "rms": Double(rms)])
                         }
                     }
@@ -117,17 +115,30 @@ final class ContinuousSpeechRunner {
         beginRecognitionSegment()
     }
 
-    private func commitTextIfNeeded(_ rawText: String) {
-        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+    private func extractUncommittedDelta(from fullText: String) -> String {
+        if fullText.isEmpty { return "" }
+        if fullText.count < committedCharCount {
+            // macOS internally started a fresh utterance
+            committedCharCount = 0
+        }
+        let safeOffset = min(committedCharCount, fullText.count)
+        let startIdx = fullText.index(fullText.startIndex, offsetBy: safeOffset)
+        let rawDelta = String(fullText[startIdx...])
+        return rawDelta.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "，,、")))
+    }
+
+    private func commitDeltaIfAny() {
+        let delta = extractUncommittedDelta(from: latestFullText)
+        guard !delta.isEmpty else { return }
+        committedCharCount = latestFullText.count
+
         let now = Date().timeIntervalSince1970
-        // Deduplicate identical commits within 3 seconds
-        if text == lastCommittedText && (now - lastCommittedAt) < 3.0 {
+        if delta == lastCommittedText && (now - lastCommittedAt) < 3.0 {
             return
         }
-        lastCommittedText = text
+        lastCommittedText = delta
         lastCommittedAt = now
-        emit(["type": "final", "text": text])
+        emit(["type": "final", "text": delta])
     }
 
     private func beginRecognitionSegment() {
@@ -137,119 +148,113 @@ final class ContinuousSpeechRunner {
         rolloverTimer?.invalidate()
         pauseTimer?.invalidate()
 
-        // Advance session ID so any callbacks from previously cancelled tasks are ignored
         currentSessionId += 1
         let mySessionId = currentSessionId
 
-        recognitionTask?.cancel()
-        recognitionTask = nil
+        // Fresh recognizer instance avoids stale XPC state across 50s rollovers
+        let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeId))
+        speechRecognizer = recognizer
+        guard let recognizer = recognizer, recognizer.isAvailable else {
+            emit(["type": "status", "message": "语音识别服务暂忙，1 秒后自动重连…"])
+            scheduleRollover(expectedSessionId: mySessionId, delay: 1.0)
+            return
+        }
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         if #available(macOS 13.0, *) {
             request.addsPunctuation = true
         }
+        // Prefer on-device on Apple Silicon if available (no 60s server throttling)
+        if recognizer.supportsOnDeviceRecognition {
+            request.requiresOnDeviceRecognition = true
+        }
+
+        latestFullText = ""
+        committedCharCount = 0
 
         reqLock.lock()
         activeRequest = request
         reqLock.unlock()
 
-        latestText = ""
-
-        recognitionTask = speechRecognizer?.recognitionTask(with: request) { [weak self] result, error in
+        recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
             DispatchQueue.main.async {
                 guard let self = self, !self.isStopping else { return }
-                // Ignore stale callbacks from older cancelled tasks
                 guard mySessionId == self.currentSessionId else { return }
 
                 if let result = result {
+                    self.consecutiveErrors = 0
                     let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !text.isEmpty {
-                        self.latestText = text
+                        if text.count < self.committedCharCount {
+                            self.committedCharCount = 0
+                        }
+                        self.latestFullText = text
+                        let liveDelta = self.extractUncommittedDelta(from: text)
+
                         if result.isFinal {
-                            self.commitTextIfNeeded(text)
-                            self.latestText = ""
-                            self.scheduleNextSegment(expectedSessionId: mySessionId, delay: 0.12)
+                            self.commitDeltaIfAny()
+                            self.latestFullText = ""
+                            self.committedCharCount = 0
+                            self.scheduleRollover(expectedSessionId: mySessionId, delay: 0.45)
                             return
-                        } else {
-                            emit(["type": "partial", "text": text])
+                        } else if !liveDelta.isEmpty {
+                            emit(["type": "partial", "text": liveDelta])
+                            // Commit sentence incrementally after 2.0s pause WITHOUT restarting the task!
                             self.resetPauseTimer(expectedSessionId: mySessionId)
                         }
                     }
                 }
 
-                if error != nil {
-                    if !self.latestText.isEmpty {
-                        self.commitTextIfNeeded(self.latestText)
-                        self.latestText = ""
+                if let error = error {
+                    let nsErr = error as NSError
+                    self.commitDeltaIfAny()
+                    self.latestFullText = ""
+                    self.committedCharCount = 0
+                    self.consecutiveErrors += 1
+
+                    // Code 1110 = "No speech detected" (normal during silence)
+                    if nsErr.code != 1110 {
+                        emit(["type": "status", "message": "语音分段续连中 (code \(nsErr.code))…"])
                     }
-                    self.scheduleNextSegment(expectedSessionId: mySessionId, delay: 0.25)
+                    let backoff = min(3.0, 0.45 * Double(self.consecutiveErrors))
+                    self.scheduleRollover(expectedSessionId: mySessionId, delay: backoff)
                 }
             }
         }
 
-        // 45s hard ceiling rollover (Apple SFSpeechRecognizer caps single tasks at ~60s)
-        rolloverTimer = Timer.scheduledTimer(withTimeInterval: 45.0, repeats: false) { [weak self] _ in
+        // Only roll over every 50 seconds (not on every sentence!)
+        rolloverTimer = Timer.scheduledTimer(withTimeInterval: 50.0, repeats: false) { [weak self] _ in
             guard let self = self, !self.isStopping, mySessionId == self.currentSessionId else { return }
-            self.flushAndRollover(expectedSessionId: mySessionId)
+            self.commitDeltaIfAny()
+            self.scheduleRollover(expectedSessionId: mySessionId, delay: 0.45)
         }
     }
 
     private func resetPauseTimer(expectedSessionId: Int) {
         pauseTimer?.invalidate()
-        // If speaker pauses for 2.2s, commit the sentence immediately so text streams smoothly
-        pauseTimer = Timer.scheduledTimer(withTimeInterval: 2.2, repeats: false) { [weak self] _ in
+        pauseTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: false) { [weak self] _ in
             guard let self = self, !self.isStopping, expectedSessionId == self.currentSessionId else { return }
-            if !self.latestText.isEmpty {
-                self.flushAndRollover(expectedSessionId: expectedSessionId)
-            }
+            // Commit current sentence cleanly while keeping the SAME recognitionTask alive!
+            self.commitDeltaIfAny()
         }
     }
 
-    private func flushAndRollover(expectedSessionId: Int) {
+    private func scheduleRollover(expectedSessionId: Int, delay: TimeInterval) {
         dispatchPrecondition(condition: .onQueue(.main))
         guard expectedSessionId == currentSessionId, !isStopping else { return }
 
         rolloverTimer?.invalidate()
         pauseTimer?.invalidate()
 
-        let textToCommit = latestText
-        latestText = ""
-
-        // Detach request immediately so audio tap stops appending to the ending segment
         reqLock.lock()
         let endingReq = activeRequest
         activeRequest = nil
         reqLock.unlock()
 
         endingReq?.endAudio()
-        recognitionTask?.cancel()
-        recognitionTask = nil
-
-        // Increment session ID immediately so endingReq/cancel callbacks are ignored
-        currentSessionId += 1
-        let nextCheckId = currentSessionId
-
-        commitTextIfNeeded(textToCommit)
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-            guard let self = self, !self.isStopping, nextCheckId == self.currentSessionId else { return }
-            self.beginRecognitionSegment()
-        }
-    }
-
-    private func scheduleNextSegment(expectedSessionId: Int, delay: TimeInterval) {
-        dispatchPrecondition(condition: .onQueue(.main))
-        guard expectedSessionId == currentSessionId, !isStopping else { return }
-
-        rolloverTimer?.invalidate()
-        pauseTimer?.invalidate()
-
-        reqLock.lock()
-        activeRequest = nil
-        reqLock.unlock()
-
-        recognitionTask?.cancel()
+        // Use finish() rather than cancel() so macOS Speech daemon closes cleanly
+        recognitionTask?.finish()
         recognitionTask = nil
 
         currentSessionId += 1
@@ -272,11 +277,8 @@ final class ContinuousSpeechRunner {
         reqLock.unlock()
 
         endingReq?.endAudio()
-        if !latestText.isEmpty {
-            commitTextIfNeeded(latestText)
-            latestText = ""
-        }
-        recognitionTask?.cancel()
+        commitDeltaIfAny()
+        recognitionTask?.finish()
         recognitionTask = nil
 
         audioEngine.stop()
