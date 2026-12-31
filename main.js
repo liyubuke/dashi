@@ -21,10 +21,12 @@ const storage = require('./services/storage-service');
 const docParser = require('./services/doc-parser');
 const pptxBuilder = require('./services/pptx-builder');
 const llm = require('./services/llm-service');
+const voiceprint = require('./services/voiceprint-service');
 
 let mainWindow = null;
 let tray = null;
 let isMiniMode = false;
+let pinnedBeforeMini = false;
 let savedFullBounds = { width: 1200, height: 780 };
 let isRecordingActive = false;
 
@@ -45,8 +47,8 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1200,
     height: 780,
-    minWidth: 340,
-    minHeight: 460,
+    minWidth: 920,
+    minHeight: 600,
     title: '会中军师',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: { x: 14, y: 14 },
@@ -112,11 +114,7 @@ function refreshTrayMenu() {
     { type: 'separator' },
     {
       label: '退出会中军师',
-      click: () => {
-        app.isQuitting = true;
-        stopNativeSpeech();
-        app.quit();
-      },
+      click: () => app.quit(),
     },
   ]);
   tray.setContextMenu(menu);
@@ -144,6 +142,8 @@ function setMiniMode(enableMini) {
 
   if (enableMini) {
     savedFullBounds = mainWindow.getBounds();
+    pinnedBeforeMini = mainWindow.isAlwaysOnTop();
+    mainWindow.setMinimumSize(380, 460);
     isMiniMode = true;
     const display = screen.getDisplayMatching(savedFullBounds);
     const workArea = display.workArea;
@@ -161,8 +161,9 @@ function setMiniMode(enableMini) {
     );
   } else {
     isMiniMode = false;
-    mainWindow.setAlwaysOnTop(false);
-    mainWindow.setBounds(savedFullBounds, true);
+    mainWindow.setAlwaysOnTop(pinnedBeforeMini, pinnedBeforeMini ? 'floating' : 'normal');
+    mainWindow.setBounds(savedFullBounds, false);
+    mainWindow.setMinimumSize(920, 600);
   }
 
   mainWindow.webContents.send('window:modeChanged', {
@@ -209,8 +210,8 @@ function ensureNativeSpeechBinary() {
   return null;
 }
 
-function startNativeSpeech(locale = 'zh-CN') {
-  stopNativeSpeech();
+async function startNativeSpeech(locale = 'zh-CN') {
+  await stopNativeSpeech();
   if (process.platform !== 'darwin') {
     throw new Error('macOS 原生语音识别仅支持在 Mac 上运行，当前系统请切换本机 Whisper 或 Gemini 音频转写');
   }
@@ -223,8 +224,11 @@ function startNativeSpeech(locale = 'zh-CN') {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
+  const proc = nativeSpeechProc;
   let buf = '';
-  nativeSpeechProc.stdout.on('data', (chunk) => {
+  proc.stdout.setEncoding('utf8');
+  proc.stdout.on('data', (chunk) => {
+    if (nativeSpeechProc !== proc) return;
     buf += chunk.toString('utf-8');
     const lines = buf.split(/\r?\n/);
     buf = lines.pop() || '';
@@ -240,28 +244,43 @@ function startNativeSpeech(locale = 'zh-CN') {
     }
   });
 
-  nativeSpeechProc.stderr.on('data', (chunk) => {
+  proc.stderr.on('data', (chunk) => {
+    if (nativeSpeechProc !== proc) return;
     const msg = chunk.toString('utf-8').trim();
     if (msg) {
       mainWindow?.webContents.send('asr:event', { type: 'status', message: msg.slice(0, 160) });
     }
   });
 
-  nativeSpeechProc.on('close', (code) => {
+  proc.on('error', (error) => {
+    if (nativeSpeechProc === proc) mainWindow?.webContents.send('asr:event', { type: 'error', message: error.message });
+  });
+  proc.on('close', (code) => {
+    if (nativeSpeechProc !== proc) return;
     nativeSpeechProc = null;
     mainWindow?.webContents.send('asr:event', { type: 'stopped', code });
   });
-
   return { ok: true };
 }
 
+// Swift emits its final utterance on SIGTERM. Wait for stdout to drain before confirming stop.
 function stopNativeSpeech() {
-  if (nativeSpeechProc) {
-    try {
-      nativeSpeechProc.kill('SIGTERM');
-    } catch {}
-    nativeSpeechProc = null;
-  }
+  const proc = nativeSpeechProc;
+  if (!proc) return Promise.resolve({ ok: true });
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (nativeSpeechProc === proc) {
+        nativeSpeechProc = null;
+        proc.kill('SIGKILL');
+      }
+      resolve({ ok: false });
+    }, 3500);
+    proc.once('close', (code) => {
+      clearTimeout(timer);
+      resolve({ ok: code === 0 });
+    });
+    proc.kill('SIGTERM');
+  });
 }
 
 // ==================== Markdown -> Rich HTML (for 讯飞文档 seamless Cmd+V) ====================
@@ -377,10 +396,12 @@ function registerIpcHandlers() {
       projects,
       memory,
       inbox,
+      voiceprints: voiceprint.list(dataRoot),
       capabilities: {
         platform: process.platform,
         agyCli: llm.detectAgyCli(),
         localWhisper: llm.detectLocalWhisper(),
+        voiceprint: voiceprint.hasSpeakerModel(),
         hasNativeSpeech: process.platform === 'darwin',
       },
       windowState: {
@@ -434,6 +455,8 @@ function registerIpcHandlers() {
     if (res.canceled || !res.filePaths[0]) return { canceled: true };
     return { canceled: false, dirPath: res.filePaths[0] };
   });
+
+  ipcMain.handle('storage:discoverExternalMemoryDirs', () => storage.discoverExternalMemoryDirs());
 
   ipcMain.handle('shell:openPath', (_e, targetPath) => shell.openPath(targetPath));
   ipcMain.handle('shell:showItemInFolder', (_e, targetPath) => {
@@ -489,10 +512,10 @@ function registerIpcHandlers() {
   // Multi-format Document Import (PDF, Word, PPT, MD, TXT, SRT / 讯飞文档)
   ipcMain.handle('docs:pickAndParse', async (_e, { projectName, addToKnowledge, toInbox }) => {
     const res = await dialog.showOpenDialog(mainWindow, {
-      title: toInbox ? '导入历史讯飞转写或外部文档到收件箱' : '选择会前参考材料（支持 PDF / Word / PPT / 讯飞导出 / MD / TXT）',
+      title: toInbox ? '导入历史讯飞转写或外部文档到收件箱' : '选择补充材料（支持 PDF / Word / PPT / 图片 / MD / TXT）',
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: '常用文档与转写', extensions: ['pdf', 'docx', 'doc', 'pptx', 'md', 'markdown', 'txt', 'srt', 'csv'] },
+        { name: '文档与图片材料', extensions: ['pdf', 'docx', 'doc', 'pptx', 'md', 'markdown', 'txt', 'srt', 'csv', 'png', 'jpg', 'jpeg', 'webp', 'heic'] },
         { name: '所有文件', extensions: ['*'] },
       ],
     });
@@ -502,7 +525,7 @@ function registerIpcHandlers() {
     const errors = [];
     for (const fp of res.filePaths) {
       try {
-        const doc = await docParser.parseDocumentFile(fp);
+        const doc = await docParser.parseDocumentFile(fp, { nativeAsrDir: getNativeAsrDir() });
         if (toInbox) {
           const itemType = /讯飞|转写|会议|srt/i.test(doc.name) ? 'iflyrec_import' : 'inbox_doc';
           const saved = storage.saveInboxItem(doc.title, doc.text, itemType, projectName);
@@ -535,6 +558,139 @@ function registerIpcHandlers() {
     return { ok: true, saved, memory: storage.readMemoryBundle(projectName) };
   });
 
+  ipcMain.handle('docs:fetchCloudDoc', async (_e, { url }) => {
+    try {
+      const doc = await docParser.fetchCloudDocument(url);
+      return { ok: true, doc };
+    } catch (err) {
+      return { ok: false, error: err.message || '抓取链接内容失败' };
+    }
+  });
+
+  ipcMain.handle('docs:parsePaths', async (_e, { filePaths, projectName, addToKnowledge }) => {
+    const parsedDocs = [];
+    const errors = [];
+    for (const fp of Array.isArray(filePaths) ? filePaths : []) {
+      if (!fp || !fs.existsSync(fp)) continue;
+      try {
+        const doc = await docParser.parseDocumentFile(fp, { nativeAsrDir: getNativeAsrDir() });
+        if (addToKnowledge && projectName) {
+          const saved = storage.saveKnowledgeDoc(projectName, doc.title, doc.text, doc.ext);
+          doc.savedPath = saved.path;
+          doc.inKnowledge = true;
+        }
+        parsedDocs.push(doc);
+      } catch (err) {
+        errors.push(`${path.basename(fp)}: ${err.message}`);
+      }
+    }
+    return {
+      ok: true,
+      docs: parsedDocs,
+      errors,
+      memory: addToKnowledge && projectName ? storage.readMemoryBundle(projectName) : undefined,
+    };
+  });
+
+  ipcMain.handle('docs:readClipboardImage', () => {
+    try {
+      const img = clipboard.readImage();
+      if (img && !img.isEmpty()) {
+        const size = img.getSize();
+        const b64 = img.toPNG().toString('base64');
+        return { ok: true, base64: `data:image/png;base64,${b64}`, width: size.width, height: size.height };
+      }
+      // Check macOS Finder copied image file URL
+      if (process.platform === 'darwin') {
+        const fileUrl = clipboard.read('public.file-url');
+        if (fileUrl && fileUrl.startsWith('file://')) {
+          const decoded = decodeURIComponent(fileUrl.replace(/^file:\/\//, ''));
+          if (fs.existsSync(decoded) && /\.(png|jpe?g|webp|heic|gif|bmp|tiff?)$/i.test(decoded)) {
+            const buf = fs.readFileSync(decoded);
+            const ext = path.extname(decoded).toLowerCase().replace('.', '');
+            const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'image/png';
+            return {
+              ok: true,
+              filePath: decoded,
+              name: path.basename(decoded),
+              base64: `data:${mime};base64,${buf.toString('base64')}`,
+            };
+          }
+        }
+      }
+      return { ok: false };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('docs:ocrImageBase64', async (_e, { base64, filePath, title }) => {
+    let tmpDir = '';
+    try {
+      let targetPath = filePath && fs.existsSync(filePath) ? filePath : '';
+      if (!targetPath) {
+        tmpDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'mc-ocr-'));
+        targetPath = path.join(tmpDir, 'paste.png');
+        const cleanB64 = String(base64 || '').replace(/^data:image\/[^;]+;base64,/, '');
+        fs.writeFileSync(targetPath, Buffer.from(cleanB64, 'base64'));
+      }
+      const text = await docParser.ocrImageFile(targetPath, getNativeAsrDir());
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const finalTitle = (title || '').trim() || `截图材料_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+      return { ok: true, title: finalTitle, text, charCount: text.length };
+    } catch (err) {
+      return { ok: false, error: err.message || '截图文字识别失败' };
+    } finally {
+      if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  ipcMain.handle('docs:captureScreenshot', async () => {
+    if (process.platform !== 'darwin') {
+      return { ok: false, error: '当前仅支持在 macOS 上框选截屏' };
+    }
+    const tmpDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'mc-shot-'));
+    const imgPath = path.join(tmpDir, 'capture.png');
+    const wasVisible = mainWindow && mainWindow.isVisible();
+    try {
+      if (wasVisible) mainWindow.hide();
+      await new Promise((r) => setTimeout(r, 220));
+      await new Promise((resolve, reject) => {
+        const proc = spawn('/usr/sbin/screencapture', ['-i', '-x', imgPath], { stdio: 'ignore' });
+        proc.on('error', reject);
+        proc.on('close', () => resolve());
+      });
+      if (wasVisible && mainWindow) {
+        mainWindow.show();
+        mainWindow.focus();
+      }
+      if (!fs.existsSync(imgPath) || fs.statSync(imgPath).size === 0) {
+        return { ok: false, canceled: true };
+      }
+      const dataUrl = `data:image/png;base64,${fs.readFileSync(imgPath).toString('base64')}`;
+      const text = await docParser.ocrImageFile(imgPath, getNativeAsrDir());
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const finalTitle = `屏幕截图_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+      return {
+        ok: true,
+        title: finalTitle,
+        text,
+        charCount: text.length,
+        previewDataUrl: dataUrl,
+      };
+    } catch (err) {
+      if (wasVisible && mainWindow) {
+        mainWindow.show();
+        mainWindow.focus();
+      }
+      return { ok: false, error: err.message || '截屏或 OCR 识别失败' };
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   ipcMain.handle('inbox:list', () => storage.listInboxItems());
 
   // Meetings persistence
@@ -547,17 +703,105 @@ function registerIpcHandlers() {
 
   ipcMain.handle('meeting:read', (_e, { projectName, filename }) => storage.readMeetingFile(projectName, filename));
 
+  ipcMain.handle('meeting:merge', async (_e, { projectName, filenames, mergedTitle, archiveSources }) => {
+    const res = storage.mergeMeetings(projectName, filenames, { mergedTitle, archiveSources });
+    const hasCustomTitle = Boolean(mergedTitle && String(mergedTitle).trim());
+    if (!hasCustomTitle && res.transcript && res.transcript.length >= 60) {
+      try {
+        const cfg = storage.loadConfig();
+        const fastCfg = llm.resolveChannelConfig(cfg, 'fast');
+        const txt = res.transcript;
+        // Sample beginning, middle, and end so the title reflects the whole merged meeting
+        const sample =
+          txt.length <= 3200
+            ? txt
+            : [
+                txt.slice(0, 1200),
+                txt.slice(Math.floor(txt.length / 2) - 500, Math.floor(txt.length / 2) + 500),
+                txt.slice(-1000),
+              ].join('\n...\n');
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 35000);
+        try {
+          const rawTitle = await llm.completeText(
+            fastCfg,
+            '你是资深会议纪要编辑。请根据会议转写内容提炼一个简洁准确的中文会议标题（8~18字，不要日期时间、不要引号书名号、不要标点、不要任何解释，只输出标题本身）。',
+            [{ role: 'user', content: `请为以下合并后的会议内容生成一个精准标题：\n\n${sample}` }],
+            ctrl.signal
+          );
+          const aiTitle = String(rawTitle || '')
+            .split(/\r?\n/)[0]
+            .replace(/^["'“”《》【】#\-\s]+|["'“”《》【】。！？，,.\s]+$/g, '')
+            .slice(0, 24)
+            .trim();
+          if (aiTitle && aiTitle.length >= 4) {
+            const fullTitle = `${res.datePrefix} ${aiTitle}`;
+            const renamed = storage.renameMeetingFile(projectName, res.filename, fullTitle);
+            return {
+              ...res,
+              filename: renamed.filename,
+              path: renamed.path,
+              title: renamed.title,
+              autoTitled: true,
+            };
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch {
+        // Fallback silently to default merged title
+      }
+    }
+    return { ...res, autoTitled: false };
+  });
+
   // ASR controls
   ipcMain.handle('asr:startNative', (_e, locale) => startNativeSpeech(locale));
-  ipcMain.handle('asr:stopNative', () => {
-    stopNativeSpeech();
-    return { ok: true };
-  });
+  ipcMain.handle('asr:stopNative', () => stopNativeSpeech());
   ipcMain.handle('asr:transcribeChunk', async (_e, payload) => {
-    const cfg = storage.loadConfig();
-    const text = await llm.transcribeAudioChunk(cfg, { ...payload, nativeAsrDir: getNativeAsrDir() });
-    return { ok: true, text };
+    const dataRoot = storage.getDataRoot();
+    const cfg = storage.loadConfig(dataRoot);
+    const diarizationEnabled =
+      payload?.diarization !== undefined ? Boolean(payload.diarization) : cfg.asr?.diarization !== false;
+    const res = await llm.transcribeAudioChunk(cfg, {
+      ...payload,
+      diarization: diarizationEnabled,
+      nativeAsrDir: getNativeAsrDir(),
+    });
+    const text = typeof res === 'string' ? res : res?.text || '';
+    if (!text.trim()) {
+      return { ok: true, text: '', speaker: null };
+    }
+    if (diarizationEnabled && (res?.embedding || voiceprint.hasSpeakerModel())) {
+      const vp = voiceprint.identify(dataRoot, res?.embedding || null, Number(res?.audioSec || 0));
+      return {
+        ok: true,
+        text,
+        speaker: vp.speaker,
+        confidence: vp.confidence,
+        sessionSpeakers: vp.sessionSpeakers,
+        savedSpeakers: vp.savedSpeakers,
+      };
+    }
+    return { ok: true, text, speaker: null };
   });
+
+  // Voiceprint & Speaker Diarization
+  ipcMain.handle('voiceprint:list', () => voiceprint.list(storage.getDataRoot()));
+
+  ipcMain.handle('voiceprint:rename', (_e, { speakerId, newName }) =>
+    voiceprint.rename(storage.getDataRoot(), speakerId, newName)
+  );
+
+  ipcMain.handle('voiceprint:merge', (_e, { sourceId, targetId }) =>
+    voiceprint.merge(storage.getDataRoot(), sourceId, targetId)
+  );
+
+  ipcMain.handle('voiceprint:delete', (_e, speakerId) =>
+    voiceprint.remove(storage.getDataRoot(), speakerId)
+  );
+
+  ipcMain.handle('voiceprint:resetSession', () => voiceprint.resetSession(storage.getDataRoot()));
 
   // Clipboard helper (including rich HTML copy for 讯飞文档!)
   ipcMain.handle('clipboard:copyRichMarkdown', (_e, markdownText) => {
@@ -599,6 +843,11 @@ function registerIpcHandlers() {
 
   // ==================== AI Capabilities ====================
 
+  ipcMain.handle('ai:listModels', async (_e, { force } = {}) => {
+    const cfg = storage.loadConfig();
+    return llm.listAvailableModels(cfg, Boolean(force));
+  });
+
   ipcMain.handle('ai:testConnection', async (_e, { channel, configPatch }) => {
     const cfg = configPatch ? storage.saveConfig(configPatch) : storage.loadConfig();
     const chCfg = llm.resolveChannelConfig(cfg, channel || 'deep');
@@ -614,9 +863,14 @@ function registerIpcHandlers() {
   ipcMain.handle('ai:pulseCheck', async (_e, { projectName, activeNode, newTranscriptChunk, meetingGoal }) => {
     const cfg = storage.loadConfig();
     const fastCfg = llm.resolveChannelConfig(cfg, 'fast');
-    const { compiledText } = storage.assembleFourLayerMemory(projectName, storage.getDataRoot(), 2000);
+    const { compiledText } = storage.assembleFourLayerMemory(
+      projectName,
+      storage.getDataRoot(),
+      2400,
+      `${meetingGoal || ''}\n${newTranscriptChunk || ''}`
+    );
 
-    const systemPrompt = `你是“会中语义分段哨兵”。你要根据最新会议转写判断大家是否还在聊当前话题，还是已经切换到下一个内容节点，并输出严格 JSON（禁止输出任何 Markdown 代码块以外的文字）。
+    const systemPrompt = `你是会议议题分析助手。仅将转写明确支持的事实写入摘要，将风险与推测单独放入提醒，不猜测个人动机。你要根据最新会议转写判断大家是否还在聊当前话题，还是已经切换到下一个内容节点，并输出严格 JSON（禁止输出任何 Markdown 代码块以外的文字）。
 JSON Schema:
 {
   "action": "update" | "new_topic",
@@ -624,6 +878,7 @@ JSON Schema:
   "status": "smooth" | "diverging" | "stuck",
   "summary": "1句话(≤38字)概括该节点当前核心焦点或最新进展",
   "blindspot": "如有跑偏/遗漏前提/僵持风险用1句话指出(≤35字)，没有则输出空字符串",
+  "goalProgress": "如提供了本场目标且最新转写与之相关，基于原话概括已明确或待确认的事项，35字以内。不要暴露私密底线、虚构进展或数字，否则返回空字符串",
   "closedSummary": "仅当 action 为 new_topic 时填写，用1句话总结上一个话题节点的最终结论或遗留分歧"
 }`;
 
@@ -640,7 +895,12 @@ JSON Schema:
   ipcMain.handle('ai:rescueSuggest', async (_e, { projectName, recentTranscript, meetingGoal, activeNodeTitle }) => {
     const cfg = storage.loadConfig();
     const fastCfg = llm.resolveChannelConfig(cfg, 'fast');
-    const { compiledText } = storage.assembleFourLayerMemory(projectName, storage.getDataRoot(), 3000);
+    const { compiledText } = storage.assembleFourLayerMemory(
+      projectName,
+      storage.getDataRoot(),
+      3500,
+      `${meetingGoal || ''}\n${activeNodeTitle || ''}\n${recentTranscript || ''}`
+    );
 
     const systemPrompt = `你是我的会中实时参谋。我现在开会讨论陷入卡壳或没有方向，点击了“救场”。
 请结合我的背景、项目记忆和最新讨论，在1秒内反推我们此刻最可能卡在什么问题上，并给出 4 个高度贴合当下语境、可多选的支持方向供我勾选确认。
@@ -667,14 +927,30 @@ JSON Schema:
     const cfg = storage.loadConfig();
     const chCfg = llm.resolveChannelConfig(cfg, channel || 'deep');
     const controller = new AbortController();
-    activeStreams.set(streamId, controller);
+    let contextFiles = [];
 
     let finalSystem = systemPrompt || '';
     if (useMemory && projectName) {
-      const { bundle, compiledText } = storage.assembleFourLayerMemory(projectName);
-      finalSystem = `${systemPrompt || bundle.systemPrompt}\n\n${compiledText}`;
+      const lastUserText = Array.isArray(messages)
+        ? messages
+            .filter((m) => m && m.role === 'user')
+            .slice(-2)
+            .map((m) => String(m.content || ''))
+            .join('\n')
+        : '';
+      const { bundle, compiledText, referencedPaths } = storage.assembleFourLayerMemory(
+        projectName,
+        storage.getDataRoot(),
+        6000,
+        lastUserText
+      );
+      contextFiles = referencedPaths.map((file) => path.basename(file));
+      finalSystem = compiledText
+        ? `${systemPrompt || bundle.systemPrompt}\n\n${compiledText}`
+        : `${systemPrompt || bundle.systemPrompt}`;
     }
 
+    activeStreams.set(streamId, controller);
     // Run streaming asynchronously and push tokens over IPC
     (async () => {
       try {
@@ -691,6 +967,7 @@ JSON Schema:
         mainWindow?.webContents.send('ai:streamEvent', {
           streamId,
           type: 'done',
+          contextFiles,
           text: res.text,
           reasoning: res.reasoning,
         });
@@ -721,15 +998,21 @@ JSON Schema:
   ipcMain.handle('ai:generateOutline', async (_e, { projectName, discussionExcerpt, sourceMaterialsText, targetFormat, extraHint }) => {
     const cfg = storage.loadConfig();
     const deepCfg = llm.resolveChannelConfig(cfg, 'deep');
-    const { compiledText, referencedPaths, bundle } = storage.assembleFourLayerMemory(projectName, storage.getDataRoot(), 6000);
+    const { compiledText, referencedPaths, bundle } = storage.assembleFourLayerMemory(
+      projectName,
+      storage.getDataRoot(),
+      6500,
+      `${extraHint || ''}\n${(discussionExcerpt || '').slice(0, 1500)}`
+    );
 
     const formatHints = {
       html: '单文件高颜值交互/汇报 HTML 网页',
       iflydocs: '讯飞文档标准排版文稿',
+      md: '结构清晰、可直接保存归档的标准 Markdown (.md) 文档',
       pptx: '结构清晰的 PPT 演示文稿（6~12 页）',
     };
 
-    const systemPrompt = `你是资深材料主笔与项目参谋。请结合我的【四层本地记忆】、【待解读原始材料】以及【刚才会议讨论原文】，提炼出一份高精准、可勾选修改的“写作意图与大纲确认单”，并主动做“记忆联动与历史避坑校验”。
+    const systemPrompt = `你是资深材料主笔与项目参谋。请结合我的【本机记忆库与项目资料】、【待解读原始材料】以及【刚才会议讨论原文】，提炼出一份高精准、可勾选修改的“写作意图与大纲确认单”，并主动做“记忆联动与历史避坑校验”。
 严格只输出 JSON：
 {
   "title": "建议文稿标题",
@@ -780,7 +1063,12 @@ JSON Schema:
     ) => {
       const cfg = storage.loadConfig();
       const deepCfg = llm.resolveChannelConfig(cfg, 'deep');
-      const { compiledText } = storage.assembleFourLayerMemory(projectName, storage.getDataRoot(), 5000);
+      const { compiledText } = storage.assembleFourLayerMemory(
+        projectName,
+        storage.getDataRoot(),
+        5500,
+        `${title || ''}\n${coreIntent || ''}\n${Array.isArray(outlineItems) ? outlineItems.join(' ') : ''}`
+      );
 
       const isRevision = Boolean(previousDraftText && revisionDiscussion);
 
@@ -859,6 +1147,32 @@ JSON Schema:
         };
       }
 
+      if (targetFormat === 'md') {
+        const sys = `你是资深商业与产品文档主笔。请输出一份**结构严谨、可直接保存为本地 .md 归档的标准 Markdown 文档**。
+格式要求：
+1. 使用清晰的 Markdown 层级（# 标题、## 章节、### 小节、列表、表格、引用块 >、重点加粗），不要包裹在额外的 \`\`\`markdown 代码围栏中。
+2. 结论先行、信息密度高、语言简洁克制无套话，严格忠实于确认的写作意图、大纲、原始材料与排除项。
+3. 只输出正文 Markdown 本身，不加开场白或收尾解释。`;
+
+        const userMsg = isRevision
+          ? `请根据最新口头修改意见修订下面这份 Markdown 文档，输出完整的修订后 .md 正文。\n\n【上一版 Markdown】\n${previousDraftText.slice(0, 14000)}\n\n【最新口头修改意见】\n${revisionDiscussion}`
+          : `${compiledText.slice(0, 4000)}\n\n【标题】${title}\n【核心主旨】${coreIntent}\n【确认大纲】\n${(outlineItems || []).map((x, i) => `${i + 1}. ${x}`).join('\n')}\n【排除与约束】${exclusions || '无'}\n\n【原始参考材料】\n${(sourceMaterialsText || '').slice(0, 10000)}\n\n【讨论原文】\n${(discussionExcerpt || '').slice(0, 10000)}`;
+
+        let mdOut = (await llm.completeText(deepCfg, sys, [{ role: 'user', content: userMsg }])).trim();
+        const fenced = mdOut.match(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/i);
+        if (fenced) mdOut = fenced[1].trim();
+
+        const saved = storage.saveDraftFile(projectName, title || '成稿文档', 'md', mdOut, { format: 'md' });
+        return {
+          ok: true,
+          targetFormat: 'md',
+          filePath: saved.path,
+          filename: saved.filename,
+          version: saved.version,
+          previewText: mdOut,
+        };
+      }
+
       // Default: 讯飞文档标准格式 (.md + rich HTML clipboard ready!)
       const sys = `你是顶级商业文稿主笔。请输出一份**严格适配「讯飞文档」无缝导入与粘贴的标准 Markdown 文稿**。
 格式硬性要求：
@@ -913,6 +1227,30 @@ app.whenReady().then(() => {
       mainWindow.focus();
     }
   });
+});
+
+// Cmd+Q and the tray share the same recording drain path as the stop button.
+let waitingForStop = false;
+app.on('before-quit', (event) => {
+  if (!app.isQuitting && isRecordingActive && mainWindow && !mainWindow.webContents.isCrashed()) {
+    event.preventDefault();
+    if (!waitingForStop) {
+      waitingForStop = true;
+      mainWindow.webContents.send('app:finishRecording');
+    }
+    return;
+  }
+  app.isQuitting = true;
+});
+ipcMain.on('app:finishResult', (event, ok) => {
+  if (!waitingForStop || event.sender !== mainWindow?.webContents) return;
+  waitingForStop = false;
+  if (ok) {
+    app.isQuitting = true;
+    app.quit();
+  } else {
+    mainWindow.show();
+  }
 });
 
 app.on('will-quit', () => {

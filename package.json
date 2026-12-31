@@ -7,8 +7,10 @@
   "scripts": {
     "start": "electron .",
     "compile-asr": "swiftc -O native-asr/mac_speech.swift -o native-asr/mac_speech -framework AVFoundation -framework Speech -framework Foundation",
+    "compile-ocr": "swiftc -O native-asr/mac_ocr.swift -o native-asr/mac_ocr -framework Vision -framework AppKit -framework Foundation",
     "mcp": "node mcp/mcp-server.js",
-    "build:mac": "electron-builder --mac"
+    "build:mac": "electron-builder --mac",
+    "test": "node --test tests/storage.test.js && electron tests/renderer.test.cjs"
   },
   "dependencies": {
     "jszip": "^3.10.1",

@@ -16,6 +16,10 @@ if [ ! -d "node_modules" ]; then
   npm install
 fi
 
+if command -v swiftc >/dev/null 2>&1 && [ ! -x "native-asr/mac_ocr" ]; then
+  npm run compile-ocr
+fi
+
 if command -v swiftc >/dev/null 2>&1; then
   echo "🔧 正在编译 macOS 原生语音识别组件..."
   swiftc -O native-asr/mac_speech.swift -o native-asr/mac_speech -framework AVFoundation -framework Speech -framework Foundation || true
