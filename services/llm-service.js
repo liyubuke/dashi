@@ -40,7 +40,31 @@ function detectAgyCli() {
   return findExecutable(['agy']);
 }
 
+function detectPythonWithMlxWhisper() {
+  const home = os.homedir();
+  const candidates = [
+    path.join(home, '.meeting-copilot-venv', 'bin', 'python3'),
+    path.join(home, 'projects', 'meeting-copilot-desktop', '.venv', 'bin', 'python3'),
+    '/opt/homebrew/bin/python3',
+    '/usr/local/bin/python3',
+    findExecutable(['python3']),
+  ].filter(Boolean);
+
+  for (const py of [...new Set(candidates)]) {
+    try {
+      if (!fs.existsSync(py)) continue;
+      execFileSync(py, ['-c', 'import mlx_whisper'], { timeout: 4000, stdio: 'pipe' });
+      return py;
+    } catch {
+      // Try next python
+    }
+  }
+  return null;
+}
+
 function detectLocalWhisper() {
+  const py = detectPythonWithMlxWhisper();
+  if (py) return py;
   return findExecutable(['mlx_whisper', 'whisper-cli', 'whisper']);
 }
 
@@ -395,27 +419,151 @@ async function streamOpenAICompat(cfg, systemPrompt, messages, { onToken, onReas
   return { text: acc, reasoning };
 }
 
+// Persistent warm M5 mlx-whisper worker (avoids reloading Whisper model on every sentence)
+let whisperWorkerProc = null;
+let whisperWorkerReady = false;
+let whisperReqCounter = 0;
+const whisperPending = new Map();
+
+function stopWhisperWorker() {
+  if (whisperWorkerProc) {
+    try {
+      whisperWorkerProc.kill('SIGTERM');
+    } catch {}
+    whisperWorkerProc = null;
+    whisperWorkerReady = false;
+  }
+  for (const [, p] of whisperPending) {
+    p.reject(new Error('Whisper 转写服务已停止'));
+  }
+  whisperPending.clear();
+}
+
+function ensureWarmWhisperWorker(pythonBin, workerScript) {
+  if (whisperWorkerProc && whisperWorkerReady) {
+    return Promise.resolve(whisperWorkerProc);
+  }
+  stopWhisperWorker();
+
+  return new Promise((resolve, reject) => {
+    const proc = spawn(pythonBin, [workerScript], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: process.env,
+    });
+    whisperWorkerProc = proc;
+
+    let buf = '';
+    let settled = false;
+    const bootTimeout = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        reject(new Error('启动本机 mlx-whisper 引擎超时'));
+      }
+    }, 30000);
+
+    proc.stdout.on('data', (chunk) => {
+      buf += chunk.toString('utf-8');
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() || '';
+      for (const line of lines) {
+        const t = line.trim();
+        if (!t) continue;
+        let msg;
+        try {
+          msg = JSON.parse(t);
+        } catch {
+          continue;
+        }
+        if (msg.type === 'ready' && !settled) {
+          settled = true;
+          whisperWorkerReady = true;
+          clearTimeout(bootTimeout);
+          resolve(proc);
+          continue;
+        }
+        if (msg.type === 'fatal' && !settled) {
+          settled = true;
+          clearTimeout(bootTimeout);
+          reject(new Error(msg.error || 'mlx-whisper 启动失败'));
+          continue;
+        }
+        if (msg.id && whisperPending.has(msg.id)) {
+          const handler = whisperPending.get(msg.id);
+          whisperPending.delete(msg.id);
+          if (msg.ok) handler.resolve(msg.text || '');
+          else handler.reject(new Error(msg.error || 'mlx-whisper 转写失败'));
+        }
+      }
+    });
+
+    proc.on('close', () => {
+      whisperWorkerProc = null;
+      whisperWorkerReady = false;
+      if (!settled) {
+        settled = true;
+        clearTimeout(bootTimeout);
+        reject(new Error('mlx-whisper 进程意外退出'));
+      }
+      for (const [, p] of whisperPending) {
+        p.reject(new Error('mlx-whisper 进程已关闭'));
+      }
+      whisperPending.clear();
+    });
+  });
+}
+
+async function runWarmMlxWhisper(pythonBin, workerScript, audioPath, prompt) {
+  const proc = await ensureWarmWhisperWorker(pythonBin, workerScript);
+  const id = String(++whisperReqCounter);
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (whisperPending.has(id)) {
+        whisperPending.delete(id);
+        reject(new Error('mlx-whisper 单句转写超时（首次运行正在下载模型，请稍候约 1 分钟）'));
+      }
+    }, 120000);
+    whisperPending.set(id, {
+      resolve: (txt) => {
+        clearTimeout(timer);
+        resolve(txt);
+      },
+      reject: (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    });
+    proc.stdin.write(JSON.stringify({ id, audio_path: audioPath, prompt: prompt || '' }) + '\n');
+  });
+}
+
 /**
  * Zero-retention audio chunk transcription (deletes temp audio immediately after transcribing).
  */
-async function transcribeAudioChunk(config, { audioBase64, mimeType, contextHint, engine }) {
+async function transcribeAudioChunk(config, { audioBase64, mimeType, contextHint, engine, nativeAsrDir }) {
   const activeEngine = engine || config.asr?.engine || 'gemini_audio';
   if (!audioBase64) return '';
 
   if (activeEngine === 'local_whisper') {
-    const cmd = detectLocalWhisper();
-    if (!cmd) {
-      throw new Error('未检测到 mlx_whisper 或 whisper 命令，请安装 `pip install mlx-whisper` 或切回 macOS 原生转写');
+    const pyBin = detectPythonWithMlxWhisper();
+    const workerScript = nativeAsrDir ? path.join(nativeAsrDir, 'mlx_whisper_worker.py') : '';
+    const cliCmd = pyBin ? null : detectLocalWhisper();
+
+    if (!pyBin && !cliCmd) {
+      throw new Error('未检测到 mlx-whisper，请在终端安装（~/.meeting-copilot-venv）或让本地 agy 一键帮你安装。');
     }
+
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-asr-'));
-    const ext = (mimeType || '').includes('webm') ? '.webm' : '.wav';
+    const ext = (mimeType || '').includes('wav') ? '.wav' : '.webm';
     const audioPath = path.join(tmpDir, `slice${ext}`);
     try {
       fs.writeFileSync(audioPath, Buffer.from(audioBase64, 'base64'));
-      const args = cmd.endsWith('mlx_whisper')
+      if (pyBin && workerScript && fs.existsSync(workerScript)) {
+        return await runWarmMlxWhisper(pyBin, workerScript, audioPath, contextHint || '');
+      }
+      const args = cliCmd.endsWith('mlx_whisper')
         ? [audioPath, '--language', 'zh', '--output-format', 'txt', '--output-dir', tmpDir]
         : [audioPath, '--language', 'Chinese', '--output-format', 'txt', '--output-dir', tmpDir];
-      execFileSync(cmd, args, { timeout: 60000, stdio: 'pipe' });
+      execFileSync(cliCmd, args, { timeout: 90000, stdio: 'pipe' });
       const txtPath = path.join(tmpDir, 'slice.txt');
       return fs.existsSync(txtPath) ? fs.readFileSync(txtPath, 'utf-8').trim() : '';
     } finally {
@@ -428,7 +576,7 @@ async function transcribeAudioChunk(config, { audioBase64, mimeType, contextHint
   const gCfg = config.providers?.gemini || {};
   const apiKey = (gCfg.apiKey || '').trim();
   if (!apiKey) {
-    throw new Error('Gemini 音频高精度转写需要填写 Gemini API Key（或在顶部切回免费的 macOS 原生转写）');
+    throw new Error('Gemini 音频高精度转写需要填写 Gemini API Key（或在顶部切换 M5 本机 Whisper）');
   }
   const base = (gCfg.baseUrl || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
   const model = config.asr?.geminiModel || gCfg.model || 'gemini-2.5-flash';
@@ -449,7 +597,7 @@ async function transcribeAudioChunk(config, { audioBase64, mimeType, contextHint
           role: 'user',
           parts: [
             { text: prompt },
-            { inlineData: { mimeType: String(mimeType || 'audio/webm').split(';')[0], data: audioBase64 } },
+            { inlineData: { mimeType: String(mimeType || 'audio/wav').split(';')[0], data: audioBase64 } },
           ],
         },
       ],
@@ -481,6 +629,7 @@ function parseStrictJson(rawText) {
 module.exports = {
   detectAgyCli,
   detectLocalWhisper,
+  stopWhisperWorker,
   resolveChannelConfig,
   streamCompletion,
   completeText,

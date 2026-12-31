@@ -518,6 +518,10 @@ async function startRecording() {
   }
 }
 
+let vadProcessor = null;
+let vadMuteGain = null;
+let vadFlushFn = null;
+
 async function stopRecording() {
   isRecording = false;
   chunkLoopActive = false;
@@ -531,6 +535,19 @@ async function stopRecording() {
   if (recTimerHandle) { clearInterval(recTimerHandle); recTimerHandle = null; }
   if (autoSaveHandle) { clearInterval(autoSaveHandle); autoSaveHandle = null; }
   if (chunkTimer) { clearTimeout(chunkTimer); chunkTimer = null; }
+
+  if (vadFlushFn) {
+    try { vadFlushFn(); } catch {}
+    vadFlushFn = null;
+  }
+  if (vadProcessor) {
+    try { vadProcessor.disconnect(); } catch {}
+    vadProcessor = null;
+  }
+  if (vadMuteGain) {
+    try { vadMuteGain.disconnect(); } catch {}
+    vadMuteGain = null;
+  }
 
   await api.stopNativeSpeech().catch(() => {});
 
@@ -549,40 +566,165 @@ async function stopRecording() {
   }
 }
 
+function encodeWav16kBase64(floatChunks, inputSampleRate) {
+  let totalLen = 0;
+  for (const c of floatChunks) totalLen += c.length;
+  const merged = new Float32Array(totalLen);
+  let offset = 0;
+  for (const c of floatChunks) {
+    merged.set(c, offset);
+    offset += c.length;
+  }
+
+  const targetRate = 16000;
+  const ratio = inputSampleRate / targetRate;
+  const outLen = Math.max(1, Math.floor(merged.length / ratio));
+  const pcm16 = new Int16Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const srcIdx = Math.min(merged.length - 1, Math.floor(i * ratio));
+    const s = Math.max(-1, Math.min(1, merged[srcIdx]));
+    pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+  }
+
+  const byteLen = pcm16.length * 2;
+  const buffer = new ArrayBuffer(44 + byteLen);
+  const view = new DataView(buffer);
+  const writeStr = (pos, str) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(pos + i, str.charCodeAt(i));
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + byteLen, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, targetRate, true);
+  view.setUint32(28, targetRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, byteLen, true);
+
+  let p = 44;
+  for (let i = 0; i < pcm16.length; i++, p += 2) {
+    view.setInt16(p, pcm16[i], true);
+  }
+
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
 function startChunkedAsr(engine) {
   chunkLoopActive = true;
-  const chunkMs = (config?.asr?.chunkSeconds || 10) * 1000;
-  const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
-  $('interimText').textContent = `🎙️ ${engine === 'local_whisper' ? 'M5 本机 Whisper' : 'Gemini 音频'}分段转写中（每 ${chunkMs / 1000}s 出字）…`;
+  if (!audioContext || !audioStream) return;
 
-  const sliceLoop = () => {
-    if (!chunkLoopActive || !audioStream) return;
-    const chunks = [];
-    const mr = new MediaRecorder(audioStream, { mimeType });
-    mediaRecorder = mr;
-    mr.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
-    mr.onstop = async () => {
-      const blob = new Blob(chunks, { type: mimeType });
-      if (blob.size > 2000) {
-        try {
-          const b64 = await blobToBase64(blob);
-          const res = await api.transcribeChunk({
-            audioBase64: b64,
-            mimeType,
-            contextHint: $('transcriptArea').value.slice(-300),
-            engine,
-          });
-          if (res.ok && res.text) appendTranscriptLine(`[${formatNowTime()}] ${res.text}`);
-        } catch (err) {
-          showToast(err.message);
+  const engineLabel = engine === 'local_whisper' ? 'M5 本机 Whisper' : 'Gemini 音频';
+  $('interimText').textContent = `🎙️ ${engineLabel}智能断句转写已就绪，请开始说话（停顿 1.2 秒自动上屏）…`;
+
+  const sampleRate = audioContext.sampleRate || 48000;
+  const src = audioContext.createMediaStreamSource(audioStream);
+  vadProcessor = audioContext.createScriptProcessor(4096, 1, 1);
+  vadMuteGain = audioContext.createGain();
+  vadMuteGain.gain.value = 0;
+
+  src.connect(vadProcessor);
+  vadProcessor.connect(vadMuteGain);
+  vadMuteGain.connect(audioContext.destination);
+
+  let preRoll = []; // Keep ~0.4s before speech onset so first syllable is never clipped
+  let speechChunks = [];
+  let hasSpeech = false;
+  let speechStartAt = 0;
+  let lastSpeechAt = 0;
+  let peakEverSeen = 0;
+  let queue = Promise.resolve();
+
+  const flushSpeech = () => {
+    if (!hasSpeech || speechChunks.length === 0) return;
+    const captured = speechChunks;
+    speechChunks = [];
+    hasSpeech = false;
+
+    const wavBase64 = encodeWav16kBase64(captured, sampleRate);
+    queue = queue.then(async () => {
+      $('interimText').textContent = `✨ ${engineLabel}正在极速转写刚才这一句…`;
+      $('interimText').classList.add('speaking');
+      try {
+        const res = await api.transcribeChunk({
+          audioBase64: wavBase64,
+          mimeType: 'audio/wav',
+          contextHint: $('transcriptArea').value.slice(-300),
+          engine,
+        });
+        if (res.ok && res.text && res.text.trim()) {
+          appendTranscriptLine(`[${formatNowTime()}] ${res.text.trim()}`);
+        }
+      } catch (err) {
+        $('interimText').textContent = `⚠️ 转写提示：${err.message}`;
+        showToast(err.message);
+      } finally {
+        if (isRecording && !hasSpeech) {
+          $('interimText').textContent = `🎙️ ${engineLabel}监听中（说话停顿 1.2 秒自动出字）…`;
+          $('interimText').classList.remove('speaking');
         }
       }
-      if (chunkLoopActive) sliceLoop();
-    };
-    mr.start();
-    chunkTimer = setTimeout(() => { if (mr.state === 'recording') mr.stop(); }, chunkMs);
+    });
   };
-  sliceLoop();
+
+  vadFlushFn = flushSpeech;
+
+  vadProcessor.onaudioprocess = (ev) => {
+    if (!chunkLoopActive) return;
+    const input = new Float32Array(ev.inputBuffer.getChannelData(0));
+    let sum = 0;
+    for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+    const rms = Math.sqrt(sum / input.length);
+    if (rms > peakEverSeen) peakEverSeen = rms;
+
+    const now = Date.now();
+    const SPEECH_THRESHOLD = 0.012;
+
+    if (rms >= SPEECH_THRESHOLD) {
+      if (!hasSpeech) {
+        hasSpeech = true;
+        speechStartAt = now;
+        speechChunks = [...preRoll, input];
+        preRoll = [];
+        $('interimText').textContent = `🎙️ 正在收音说话中…`;
+        $('interimText').classList.add('speaking');
+      } else {
+        speechChunks.push(input);
+      }
+      lastSpeechAt = now;
+    } else if (hasSpeech) {
+      speechChunks.push(input);
+      if (now - lastSpeechAt >= 1200 && now - speechStartAt >= 700) {
+        flushSpeech();
+      }
+    } else {
+      preRoll.push(input);
+      if (preRoll.length > 5) preRoll.shift();
+    }
+
+    // Force-flush long continuous speech every 8.5s so text streams steadily
+    if (hasSpeech && now - speechStartAt >= 8500) {
+      flushSpeech();
+    }
+  };
+
+  // Warn if Chromium mic also receives pure silence after 5s
+  chunkTimer = setTimeout(() => {
+    if (isRecording && peakEverSeen < 0.0005) {
+      $('interimText').textContent = '⚠️ 麦克风没有收到声音，请检查 macOS「系统设置 → 隐私与安全性 → 麦克风」权限与输入设备。';
+    }
+  }, 5000);
 }
 
 function appendTranscriptLine(line) {

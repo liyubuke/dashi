@@ -555,7 +555,7 @@ function registerIpcHandlers() {
   });
   ipcMain.handle('asr:transcribeChunk', async (_e, payload) => {
     const cfg = storage.loadConfig();
-    const text = await llm.transcribeAudioChunk(cfg, payload);
+    const text = await llm.transcribeAudioChunk(cfg, { ...payload, nativeAsrDir: getNativeAsrDir() });
     return { ok: true, text };
   });
 
@@ -918,6 +918,7 @@ app.whenReady().then(() => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   stopNativeSpeech();
+  llm.stopWhisperWorker();
   for (const ctrl of activeStreams.values()) {
     try {
       ctrl.abort();
